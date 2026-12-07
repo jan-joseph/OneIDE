@@ -1410,6 +1410,7 @@ dependencies = [
  "gpui",
  "http_client",
  "log",
+ "oneide_update",
  "parking_lot",
  "paths",
  "release_channel",
@@ -1418,7 +1419,6 @@ dependencies = [
  "serde_json",
  "settings",
  "smol",
- "suzuri_update",
  "tempfile",
  "util",
  "which",
@@ -5635,6 +5635,7 @@ dependencies = [
  "markdown",
  "menu",
  "multi_buffer",
+ "oneide_recovery",
  "ordered-float 5.5.0",
  "parking_lot",
  "pretty_assertions",
@@ -5654,7 +5655,6 @@ dependencies = [
  "smallvec",
  "snippet",
  "sum_tree",
- "suzuri_recovery",
  "task",
  "telemetry",
  "text",
@@ -11051,6 +11051,7 @@ dependencies = [
  "mermaid_render",
  "multi_buffer",
  "node_runtime",
+ "oneide_recovery",
  "paths",
  "pdf_viewer",
  "pretty_assertions",
@@ -11061,7 +11062,6 @@ dependencies = [
  "remote_server",
  "semver",
  "settings",
- "suzuri_recovery",
  "tempfile",
  "text",
  "theme",
@@ -12710,12 +12710,12 @@ dependencies = [
  "gpui",
  "menu",
  "notifications",
+ "oneide_migration",
  "picker",
  "project",
  "schemars 1.0.4",
  "serde",
  "settings",
- "suzuri_migration",
  "telemetry",
  "theme",
  "theme_settings",
@@ -12738,6 +12738,94 @@ name = "once_cell_polyfill"
 version = "1.70.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a4895175b425cb1f87721b59f0f286c2092bd4af812243672510e1ac53e2e0ad"
+
+[[package]]
+name = "oneide_disk_changes"
+version = "0.1.0"
+dependencies = [
+ "collections",
+ "editor",
+ "gpui",
+ "project",
+ "serde_json",
+ "settings",
+ "theme",
+ "theme_settings",
+ "util",
+ "workspace",
+]
+
+[[package]]
+name = "oneide_migration"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "credentials_provider",
+ "futures 0.3.34",
+ "gpui",
+ "log",
+ "notifications",
+ "paths",
+ "release_channel",
+ "schemars 1.0.4",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "ui",
+ "util",
+ "workspace",
+ "zed_credentials_provider",
+]
+
+[[package]]
+name = "oneide_recovery"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "gpui",
+ "log",
+ "paths",
+ "serde",
+ "serde_json",
+ "util",
+ "workspace",
+ "zlog",
+]
+
+[[package]]
+name = "oneide_sync"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "askpass",
+ "collections",
+ "fs",
+ "futures 0.3.34",
+ "git",
+ "git_ui",
+ "gpui",
+ "http_client",
+ "log",
+ "project",
+ "serde",
+ "serde_json",
+ "settings",
+ "tempfile",
+ "util",
+ "workspace",
+ "zed_credentials_provider",
+]
+
+[[package]]
+name = "oneide_update"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "futures 0.3.34",
+ "github_releases",
+ "http_client",
+ "semver",
+]
 
 [[package]]
 name = "oo7"
@@ -18370,94 +18458,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "suzuri_disk_changes"
-version = "0.1.0"
-dependencies = [
- "collections",
- "editor",
- "gpui",
- "project",
- "serde_json",
- "settings",
- "theme",
- "theme_settings",
- "util",
- "workspace",
-]
-
-[[package]]
-name = "suzuri_migration"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "credentials_provider",
- "futures 0.3.34",
- "gpui",
- "log",
- "notifications",
- "paths",
- "release_channel",
- "schemars 1.0.4",
- "serde",
- "serde_json",
- "tempfile",
- "ui",
- "util",
- "workspace",
- "zed_credentials_provider",
-]
-
-[[package]]
-name = "suzuri_recovery"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "gpui",
- "log",
- "paths",
- "serde",
- "serde_json",
- "util",
- "workspace",
- "zlog",
-]
-
-[[package]]
-name = "suzuri_sync"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "askpass",
- "collections",
- "fs",
- "futures 0.3.34",
- "git",
- "git_ui",
- "gpui",
- "http_client",
- "log",
- "project",
- "serde",
- "serde_json",
- "settings",
- "tempfile",
- "util",
- "workspace",
- "zed_credentials_provider",
-]
-
-[[package]]
-name = "suzuri_update"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "futures 0.3.34",
- "github_releases",
- "http_client",
- "semver",
-]
-
-[[package]]
 name = "sval"
 version = "2.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -23703,6 +23703,11 @@ dependencies = [
  "note_graph",
  "notifications",
  "onboarding",
+ "oneide_disk_changes",
+ "oneide_migration",
+ "oneide_recovery",
+ "oneide_sync",
+ "oneide_update",
  "outline",
  "outline_panel",
  "parking_lot",
@@ -23741,11 +23746,6 @@ dependencies = [
  "smol",
  "snippet_provider",
  "snippets_ui",
- "suzuri_disk_changes",
- "suzuri_migration",
- "suzuri_recovery",
- "suzuri_sync",
- "suzuri_update",
  "svg_preview",
  "sysinfo 0.39.6",
  "system_specs",

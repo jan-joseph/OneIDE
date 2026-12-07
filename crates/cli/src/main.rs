@@ -34,7 +34,7 @@ use std::io::IsTerminal;
 // SUZURI: suzuri:// is Suzuri's own URL scheme (suzuri#140).
 const URL_PREFIX: [&'static str; 6] = [
     "zed://",
-    "suzuri://",
+    "oneide://",
     "http://",
     "https://",
     "file://",
@@ -57,21 +57,21 @@ trait InstalledApp {
 #[derive(Parser, Debug)]
 // SUZURI: the CLI installs as `suzuri` (see install_cli), so the help says so.
 #[command(
-    name = "suzuri",
+    name = "oneide",
     disable_version_flag = true,
-    before_help = "The Suzuri CLI binary.
-This CLI is a separate binary that invokes Suzuri.
+    before_help = "The OneIDE CLI binary.
+This CLI is a separate binary that invokes OneIDE.
 
 Examples:
-    `suzuri`
-          Simply opens Suzuri
-    `suzuri --foreground`
+    `oneide`
+          Simply opens OneIDE
+    `oneide --foreground`
           Runs in foreground (shows all logs)
-    `suzuri path-to-your-project`
-          Open your project in Suzuri
-    `suzuri -n path-to-file `
+    `oneide path-to-your-project`
+          Open your project in OneIDE
+    `oneide -n path-to-file `
           Open file/folder in a new window",
-    after_help = "To read from stdin, append '-', e.g. 'ps axf | suzuri -'"
+    after_help = "To read from stdin, append '-', e.g. 'ps axf | oneide -'"
 )]
 struct Args {
     /// Wait for all of the given paths to be opened/closed before exiting.
@@ -825,16 +825,16 @@ fn prompt_open_behavior() -> Option<cli::CliBehaviorSetting> {
     // SUZURI: begin. The CLI installs as `suzuri` (see install_cli), so the prompt says so.
     let items = [
         format!(
-            "Add to existing Suzuri window ({})",
-            blue.apply_to("suzuri --existing")
+            "Add to existing OneIDE window ({})",
+            blue.apply_to("oneide --existing")
         ),
-        format!("Open a new window ({})", blue.apply_to("suzuri --classic")),
+        format!("Open a new window ({})", blue.apply_to("oneide --classic")),
     ];
 
     let prompt = format!(
         "Configure default behavior for {}\n{}",
-        blue.apply_to("suzuri <path>"),
-        console::style("You can change this later in Suzuri settings"),
+        blue.apply_to("oneide <path>"),
+        console::style("You can change this later in OneIDE settings"),
     );
     // SUZURI: end
 

@@ -1,6 +1,6 @@
 //! Exporting a note to a document other people can open.
 //!
-//! Suzuri's notes are markdown with a research vault's extensions layered on
+//! OneIDE's notes are markdown with a research vault's extensions layered on
 //! top, and until now nothing could turn one into a file that leaves the
 //! editor. A paper could cite a hundred sources and still not reach a
 //! co-author or a journal. This crate closes that, by rewriting the note into

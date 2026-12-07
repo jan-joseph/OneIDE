@@ -7,10 +7,10 @@
   // - "light": Use the theme indicated by the "light" field
   // - "dark": Use the theme indicated by the "dark" field
   "theme": {
-    "mode": "system",
+    "mode": "dark",
     // SUZURI: begin. Ship the fork's own themes, matching the suzuri.ai screenshots.
-    "light": "Suzuri Light",
-    "dark": "Suzuri Dark",
+    "light": "OneIDE Light",
+    "dark": "OneIDE Dark",
     // SUZURI: end
   },
   "icon_theme": "Zed (Default)",
@@ -209,7 +209,7 @@
     // styles call \RequirePDFTeX and refuse to build under anything else.
     //
     // 1. Use "latexmk" from the PATH, falling back to a managed TeX Live
-    //    that Suzuri downloads on first use:
+    //    that OneIDE downloads on first use:
     //      "auto"
     // 2. Drive latexmk, which picks the engine a document asks for:
     //      "latexmk"
@@ -1587,7 +1587,7 @@
   // 4. Save when idle for a certain amount of time:
   //     "autosave": { "after_delay": {"milliseconds": 500} },
   //
-  // Suzuri defaults to delay-based autosave: notes are terminal artifacts
+  // OneIDE defaults to delay-based autosave: notes are terminal artifacts
   // with no build watchers, and agents read the vault from disk, so the
   // buffer and disk should never diverge for long.
   "autosave": { "after_delay": { "milliseconds": 1000 } },

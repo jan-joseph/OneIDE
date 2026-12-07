@@ -3,7 +3,7 @@
 //!
 //! Originally written by David Turnbull (@dsturnbull) as a contribution to
 //! Zed (zed-industries/zed#51040, closed there as out of scope for a code
-//! editor); adopted into Suzuri, where a research editor makes it a core
+//! editor); adopted into OneIDE, where a research editor makes it a core
 //! surface. hayro text-extraction support comes from the same author's
 //! hayro fork.
 

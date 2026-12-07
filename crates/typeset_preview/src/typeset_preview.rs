@@ -412,7 +412,7 @@ struct CompileCommand {
     /// directory is findable.
     path_prepend: Option<PathBuf>,
     /// The managed TeX Live's binary directory, when this compile is using
-    /// one. Missing packages are installed only into an installation Suzuri
+    /// one. Missing packages are installed only into an installation OneIDE
     /// owns — a system TeX belongs to the user (and usually needs root).
     managed_texlive: Option<PathBuf>,
 }
@@ -808,7 +808,7 @@ async fn compile_command(
                 });
             }
             // A TeX already on PATH is the user's, and takes precedence over
-            // anything Suzuri would install.
+            // anything OneIDE would install.
             if let Ok(program) = which::which(name) {
                 return Ok(CompileCommand {
                     program,
@@ -1196,7 +1196,7 @@ async fn compile_document(path: &Path, http: Downloader, engine: LatexEngine) ->
         return Ok(quarto_output_path(&run.output, &command.working_directory)
             .unwrap_or_else(|| path.with_extension("pdf")));
     }
-    // Only a TeX Live that Suzuri installed may be modified. A system one is
+    // Only a TeX Live that OneIDE installed may be modified. A system one is
     // the user's, and installing into it would generally need root anyway.
     let managed = command.managed_texlive.clone();
     let mut run = run_once(&command).await?;
@@ -1491,7 +1491,7 @@ mod tests {
     #[test]
     fn missing_fonts_are_read_from_missfont_log() {
         let directory =
-            std::env::temp_dir().join(format!("suzuri-missfont-{}", std::process::id()));
+            std::env::temp_dir().join(format!("oneide-missfont-{}", std::process::id()));
         std::fs::create_dir_all(&directory).expect("temp dir");
         std::fs::write(
             directory.join(MISSFONT_LOG),
@@ -1508,7 +1508,7 @@ mod tests {
 
     #[test]
     fn missing_fonts_is_empty_without_a_missfont_log() {
-        let directory = std::env::temp_dir().join(format!("suzuri-nomiss-{}", std::process::id()));
+        let directory = std::env::temp_dir().join(format!("oneide-nomiss-{}", std::process::id()));
         std::fs::create_dir_all(&directory).expect("temp dir");
         assert!(missing_fonts(&directory).is_empty());
         std::fs::remove_dir_all(&directory).ok();
@@ -1707,7 +1707,7 @@ mod tests {
             return;
         }
         let directory = std::env::temp_dir().join(format!(
-            "suzuri-typeset-{}-{}",
+            "oneide-typeset-{}-{}",
             std::process::id(),
             "pdftex-check"
         ));

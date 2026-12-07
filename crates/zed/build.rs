@@ -226,8 +226,8 @@ fn icon_path() -> std::path::PathBuf {
         "preview" => "-preview",
         "nightly" => "-nightly",
         // SUZURI: begin. dev is Suzuri's release channel; X11 shows this embedded icon.
-        "dev" => "-suzuri",
-        _ => "-suzuri",
+        "dev" => "-oneide",
+        _ => "-oneide",
         // SUZURI: end
     };
 

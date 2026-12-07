@@ -1,5 +1,5 @@
 //! Citations for the research vault: the `refs/refs.bib` library, the keys
-//! Suzuri mints for it, the Zotero client that feeds it, and the editor
+//! OneIDE mints for it, the Zotero client that feeds it, and the editor
 //! index that resolves `[@key]` against it.
 //!
 //! The vault owns its bibliography. Every other Zotero integration keeps an

@@ -210,11 +210,11 @@ sidebar.workspace = true
 smol.workspace = true
 snippet_provider.workspace = true
 snippets_ui.workspace = true
-suzuri_disk_changes.workspace = true
-suzuri_migration.workspace = true
-suzuri_recovery.workspace = true
-suzuri_sync.workspace = true
-suzuri_update.workspace = true
+oneide_disk_changes.workspace = true
+oneide_migration.workspace = true
+oneide_recovery.workspace = true
+oneide_sync.workspace = true
+oneide_update.workspace = true
 svg_preview.workspace = true
 sysinfo.workspace = true
 tab_switcher.workspace = true
@@ -302,13 +302,13 @@ repl = { workspace = true, features = ["test-support"] }
 
 
 [package.metadata.bundle]
-icon = ["resources/app-icon-suzuri@2x.png", "resources/app-icon-suzuri.png"]
-identifier = "app.suzuri.Suzuri"
-name = "Suzuri"
+icon = ["resources/app-icon-oneide@2x.png", "resources/app-icon-oneide.png"]
+identifier = "app.oneide.OneIDE"
+name = "OneIDE"
 osx_minimum_system_version = "12.0"
 osx_info_plist_exts = ["resources/info/*"]
 # SUZURI: its own scheme, so zed:// links on the web keep opening Zed (suzuri#140).
-osx_url_schemes = ["suzuri"]
+osx_url_schemes = ["oneide"]
 
 [package.metadata.bundle-nightly]
 icon = ["resources/app-icon-nightly@2x.png", "resources/app-icon-nightly.png"]

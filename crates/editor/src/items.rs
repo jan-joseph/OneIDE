@@ -1423,9 +1423,9 @@ impl SerializableItem for Editor {
             } => {
                 // SUZURI: a file blamed for two consecutive crashes on launch is
                 // left out of the restored session; see `suzuri_recovery`.
-                if suzuri_recovery::should_skip_restore(&abs_path, cx) {
+                if oneide_recovery::should_skip_restore(&abs_path, cx) {
                     return Task::ready(Err(anyhow!(
-                        "not restoring {}: Suzuri crashed twice right after opening it",
+                        "not restoring {}: OneIDE crashed twice right after opening it",
                         abs_path.display()
                     )));
                 }

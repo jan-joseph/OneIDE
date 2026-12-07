@@ -521,9 +521,8 @@ pub struct StyleProblem {
     pub url: String,
 }
 
-/// The documentation page listing the bundled style names and where to
-/// find `.csl` files for the rest.
-pub const STYLE_LIST_URL: &str = "https://docs.suzuri.ai/writing/citations#choosing-a-style";
+/// Catalog of downloadable Citation Style Language files.
+pub const STYLE_LIST_URL: &str = "https://www.zotero.org/styles/";
 
 impl StyleProblem {
     fn with_style_list(message: String) -> Self {

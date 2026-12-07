@@ -186,7 +186,7 @@ trap 'rm -rf "$temp_dir"' EXIT
 # SUZURI: the extracted folder is user-facing, like the DMG volume name on
 # macOS. Everything inside it keeps Zed's layout: the CLI locates the editor
 # at ../libexec/zed-editor relative to itself.
-zed_dir="${temp_dir}/suzuri.app"
+zed_dir="${temp_dir}/oneide.app"
 
 # Cargo may reuse its outputs on the next invocation. Strip packaging copies
 # so reruns still upload full ELFs and extract complete debug companions.
@@ -194,7 +194,7 @@ mkdir -p "${zed_dir}/bin" "${zed_dir}/libexec"
 llvm-objcopy --strip-unneeded "${target_dir}/${target_triple}/release/zed" "${zed_dir}/libexec/zed-editor"
 # SUZURI: the command is `suzuri`, matching the macOS CLI, so it never
 # clobbers a real `zed` on PATH.
-llvm-objcopy --strip-debug --discard-all "${target_dir}/${target_triple}/release/cli" "${zed_dir}/bin/suzuri"
+llvm-objcopy --strip-debug --discard-all "${target_dir}/${target_triple}/release/cli" "${zed_dir}/bin/oneide"
 llvm-objcopy --strip-debug --discard-all "${target_dir}/${remote_server_triple}/release/remote-server" "${temp_dir}/remote_server"
 
 # Libs
@@ -219,14 +219,14 @@ cp $(find_libs) "${zed_dir}/lib"
 # SUZURI: Suzuri's icon under its own name, so an installed Zed's icon is never
 # shadowed; APP_ICON below must agree with the filename.
 mkdir -p "${zed_dir}/share/icons/hicolor/512x512/apps"
-cp "crates/zed/resources/app-icon-suzuri.png" "${zed_dir}/share/icons/hicolor/512x512/apps/suzuri.png"
+cp "crates/zed/resources/app-icon-oneide.png" "${zed_dir}/share/icons/hicolor/512x512/apps/oneide.png"
 mkdir -p "${zed_dir}/share/icons/hicolor/1024x1024/apps"
-cp "crates/zed/resources/app-icon-suzuri@2x.png" "${zed_dir}/share/icons/hicolor/1024x1024/apps/suzuri.png"
+cp "crates/zed/resources/app-icon-oneide@2x.png" "${zed_dir}/share/icons/hicolor/1024x1024/apps/oneide.png"
 
 # .desktop
 export DO_STARTUP_NOTIFY="true"
-export APP_CLI="suzuri"
-export APP_ICON="suzuri"
+export APP_CLI="oneide"
+export APP_ICON="oneide"
 export APP_ARGS="%U"
 if [[ "$channel" == "preview" ]]; then
   export APP_NAME="Zed Preview"
@@ -237,8 +237,8 @@ elif [[ "$channel" == "nightly" ]]; then
 elif [[ "$channel" == "dev" ]]; then
   # SUZURI: dev is Suzuri's release channel (see CLAUDE.md), so this branch
   # carries its branding. The identifier matches Cargo.toml's bundle metadata.
-  export APP_NAME="Suzuri"
-  APP_ID="app.suzuri.Suzuri"
+  export APP_NAME="OneIDE"
+  APP_ID="app.oneide.OneIDE"
 else
   export APP_NAME="Zed"
   APP_ID="dev.zed.Zed"
@@ -248,7 +248,7 @@ mkdir -p "${zed_dir}/share/applications"
 envsubst < "crates/zed/resources/zed.desktop.in" > "${zed_dir}/share/applications/$APP_ID.desktop"
 # SUZURI: Suzuri handles suzuri:// links and leaves zed:// to Zed (suzuri#140).
 if [[ "$channel" == "dev" ]]; then
-  sed -i "s|x-scheme-handler/zed;|x-scheme-handler/suzuri;|" "${zed_dir}/share/applications/$APP_ID.desktop"
+  sed -i "s|x-scheme-handler/zed;|x-scheme-handler/oneide;|" "${zed_dir}/share/applications/$APP_ID.desktop"
 fi
 chmod +x "${zed_dir}/share/applications/$APP_ID.desktop"
 
@@ -257,11 +257,11 @@ cp "assets/licenses.md" "${zed_dir}/licenses.md"
 
 # Create archive out of everything that's in the temp directory
 arch=$(uname -m)
-archive="suzuri-linux-${arch}.tar.gz"
+archive="oneide-linux-${arch}.tar.gz"
 
 rm -rf "${archive}"
 remove_match="zed(-[a-zA-Z0-9]+)?-linux-$(uname -m)\.tar\.gz"
 ls "${target_dir}/release" | grep -E ${remove_match} | xargs -d "\n" -I {} rm -f "${target_dir}/release/{}" || true
-tar -czvf "${target_dir}/release/$archive" -C ${temp_dir} "suzuri.app"
+tar -czvf "${target_dir}/release/$archive" -C ${temp_dir} "oneide.app"
 
 gzip -f --stdout --best "${temp_dir}/remote_server" > "${target_dir}/zed-remote-server-linux-${arch}.gz"

@@ -287,7 +287,7 @@ fn main() {
     // SUZURI: copy an existing user's state out of Zed's folders before anything
     // creates Suzuri's. A custom data dir is the user's own, so it is left alone.
     if args.user_data_dir.is_none() {
-        suzuri_migration::migrate_from_zed();
+        oneide_migration::migrate_from_zed();
     }
 
     let file_errors = init_paths();
@@ -429,7 +429,7 @@ fn main() {
     } else {
         // SUZURI: the dev channel has no crash handler, so log the panic and
         // remember the file it followed; see `suzuri_recovery`.
-        suzuri_recovery::install_panic_hook();
+        oneide_recovery::install_panic_hook();
         None
     };
 
@@ -505,7 +505,7 @@ fn main() {
         release_channel::init(app_version, cx);
         // SUZURI: must follow the release channel and precede every credentials
         // read, since it replaces the credentials provider in shipped builds.
-        suzuri_migration::init(cx);
+        oneide_migration::init(cx);
         let release_channel = ReleaseChannel::global(cx);
         // SUZURI: dev is Suzuri's release channel, and its display_name() reads
         // "Zed Dev", which the OS would show on every system notification.
@@ -811,9 +811,9 @@ fn main() {
         citations::init(cx);
         markdown_export::init(cx);
         markdown_writing::init(cx);
-        suzuri_disk_changes::init(cx);
-        suzuri_recovery::init(cx);
-        suzuri_sync::init(cx);
+        oneide_disk_changes::init(cx);
+        oneide_recovery::init(cx);
+        oneide_sync::init(cx);
         tabular_data_preview::init(cx);
         svg_preview::init(cx);
         onboarding::init(cx);
@@ -2312,7 +2312,7 @@ fn parse_url_arg(arg: &str, cx: &App) -> String {
             if arg.starts_with("file://")
                 || arg.starts_with("zed://")
                 // SUZURI: Suzuri's own URL scheme (suzuri#140).
-                || arg.starts_with("suzuri://")
+                || arg.starts_with("oneide://")
                 || arg.starts_with("zed-cli://")
                 || arg.starts_with("ssh://")
                 || parse_zed_link(arg, cx).is_some()

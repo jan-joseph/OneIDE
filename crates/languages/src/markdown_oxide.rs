@@ -12,7 +12,7 @@ use smol::fs;
 use std::{env::consts, future::Future, path::PathBuf, sync::Arc};
 use util::{fs::remove_matching, maybe};
 
-/// Markdown-oxide provides Suzuri's Obsidian-grade PKM features — wikilink
+/// Markdown-oxide provides OneIDE's Obsidian-grade PKM features — wikilink
 /// completion and following, backlinks as references, broken-link
 /// diagnostics — provisioned as a plain LSP binary so none of its code or
 /// license enters the build, and replaceable behind the protocol boundary.

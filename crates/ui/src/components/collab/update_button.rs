@@ -101,19 +101,19 @@ impl UpdateButton {
 
     // SUZURI: begin. The title bar's update button names the app Suzuri.
     pub fn checking() -> Self {
-        Self::new(IconName::LoadCircle, "Checking for Suzuri Updates…")
+        Self::new(IconName::LoadCircle, "Checking for OneIDE Updates…")
             .icon_animate(true)
             .disabled(true)
     }
 
     pub fn downloading(progress: Option<f32>) -> Self {
-        Self::new(IconName::Download, "Downloading Suzuri Update…")
+        Self::new(IconName::Download, "Downloading OneIDE Update…")
             .progress(progress)
             .disabled(true)
     }
 
     pub fn installing(version: impl Into<SharedString>) -> Self {
-        Self::new(IconName::LoadCircle, "Installing Suzuri Update…")
+        Self::new(IconName::LoadCircle, "Installing OneIDE Update…")
             .icon_animate(true)
             .tooltip(version)
             .disabled(true)

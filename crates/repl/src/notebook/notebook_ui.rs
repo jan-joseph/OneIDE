@@ -2264,7 +2264,7 @@ mod tests {
     // process lifetime and `.ipynb` silently opens as a language-less JSON buffer,
     // because the `observe_flag` path in `init` never fires without a store either.
     #[gpui::test]
-    fn suzuri_notebook_flag_resolves_before_the_store_exists(cx: &mut TestAppContext) {
+    fn oneide_notebook_flag_resolves_before_the_store_exists(cx: &mut TestAppContext) {
         cx.update(|cx| {
             assert!(
                 cx.try_global::<feature_flags::FeatureFlagStore>().is_none(),
@@ -2278,10 +2278,10 @@ mod tests {
     }
 
     #[test]
-    fn suzuri_notebooks_are_enabled_without_a_feature_flag() {
+    fn oneide_notebooks_are_enabled_without_a_feature_flag() {
         assert!(
             NotebookFeatureFlag::enabled_for_all(),
-            "Suzuri opens .ipynb as notebooks in release builds; \
+            "OneIDE opens .ipynb as notebooks in release builds; \
              restore `enabled_for_all` on NotebookFeatureFlag in crates/feature_flags/src/flags.rs"
         );
     }
@@ -2922,7 +2922,7 @@ mod tests {
     /// next to the notebook, as they do in Jupyter and VS Code, not at the
     /// worktree root.
     #[gpui::test]
-    async fn suzuri_kernel_starts_in_the_notebook_directory(cx: &mut TestAppContext) {
+    async fn oneide_kernel_starts_in_the_notebook_directory(cx: &mut TestAppContext) {
         cx.update(|cx| {
             let settings_store = SettingsStore::test(cx);
             cx.set_global(settings_store);

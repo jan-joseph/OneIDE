@@ -27,10 +27,10 @@ use crate::{
 };
 
 // SUZURI: begin. Offer the default Suzuri themes first; the tile count in `render_theme_previews` follows these arrays.
-const LIGHT_THEMES: [&str; 4] = ["Suzuri Light", "One Light", "Ayu Light", "Gruvbox Light"];
-const DARK_THEMES: [&str; 4] = ["Suzuri Dark", "One Dark", "Ayu Dark", "Gruvbox Dark"];
+const LIGHT_THEMES: [&str; 4] = ["OneIDE Light", "One Light", "Ayu Light", "Gruvbox Light"];
+const DARK_THEMES: [&str; 4] = ["OneIDE Dark", "One Dark", "Ayu Dark", "Gruvbox Dark"];
 const FAMILY_NAMES: [SharedString; 4] = [
-    SharedString::new_static("Suzuri"),
+    SharedString::new_static("OneIDE"),
     SharedString::new_static("One"),
     SharedString::new_static("Ayu"),
     SharedString::new_static("Gruvbox"),
@@ -508,8 +508,8 @@ fn render_import_settings_section(tab_index: &mut isize, cx: &mut App) -> impl I
     let imports: [(SharedString, &dyn Action, bool); 3] = [
         (
             "Zed".into(),
-            &suzuri_migration::ImportZedSettings { skip_prompt: false },
-            suzuri_migration::zed_settings_imported(cx),
+            &oneide_migration::ImportZedSettings { skip_prompt: false },
+            oneide_migration::zed_settings_imported(cx),
         ),
         (
             "VS Code".into(),

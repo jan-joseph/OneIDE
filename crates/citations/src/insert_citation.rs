@@ -1,7 +1,7 @@
 //! The Insert Citation picker: search the vault library and Zotero without
 //! leaving the editor, pick one or more entries, and get a citation at the
 //! cursor in the buffer's own syntax. Picking a Zotero item also records its
-//! entry in `refs/refs.bib` under a key Suzuri mints and copies its PDF
+//! entry in `refs/refs.bib` under a key OneIDE mints and copies its PDF
 //! beside it, so the vault stays self-contained and nothing goes stale.
 
 use std::{
@@ -138,7 +138,7 @@ impl CitationFormat {
 
 /// The key a Zotero item gets in the vault: Better BibTeX's, when that add-on
 /// assigned one and it is portable, so a user who already cites that key
-/// elsewhere keeps it; otherwise one Suzuri mints.
+/// elsewhere keeps it; otherwise one OneIDE mints.
 pub fn choose_key(item: &ZoteroItem, taken: impl Fn(&str) -> bool) -> String {
     let base = match &item.citation_key {
         Some(key) if is_portable_key(key) => key.clone(),

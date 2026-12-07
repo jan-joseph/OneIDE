@@ -232,7 +232,7 @@ impl ReleaseChannel {
         match self {
             // SUZURI: dev is Suzuri's release channel. Matches the bundle identifier
             // and the .desktop file bundle-linux installs, so compositors find the icon.
-            ReleaseChannel::Dev => "app.suzuri.Suzuri",
+            ReleaseChannel::Dev => "app.oneide.OneIDE",
             ReleaseChannel::Nightly => "dev.zed.Zed-Nightly",
             ReleaseChannel::Preview => "dev.zed.Zed-Preview",
             ReleaseChannel::Stable => "dev.zed.Zed",

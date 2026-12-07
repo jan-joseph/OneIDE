@@ -451,9 +451,9 @@ impl Render for WelcomePage {
         };
 
         let welcome_label = if self.fallback_to_recent_projects {
-            "Welcome back to Suzuri"
+            "Welcome back to OneIDE"
         } else {
-            "Welcome to Suzuri"
+            "Welcome to OneIDE"
         };
 
         h_flex()
@@ -480,7 +480,7 @@ impl Render for WelcomePage {
                             .justify_center()
                             .mb_4()
                             .gap_4()
-                            .child(Vector::square(VectorName::SuzuriLogo, rems_from_px(45_f32)))
+                            .child(Vector::square(VectorName::OneIdeLogo, rems_from_px(45_f32)))
                             .child(
                                 v_flex().child(Headline::new(welcome_label)).child(
                                     Label::new("Code and write in one place")

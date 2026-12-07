@@ -1,6 +1,6 @@
 //! Opens a rendered Mermaid diagram in its own tab (#208).
 //!
-//! The diagram is rasterized to a PNG under Suzuri's temp directory and opened
+//! The diagram is rasterized to a PNG under OneIDE's temp directory and opened
 //! in the image viewer, which already zooms (pinch, Cmd/Ctrl+scroll, bindable
 //! actions) and pans by dragging. Reusing it keeps the vendor `markdown`
 //! crate, which draws the inline diagram, untouched.

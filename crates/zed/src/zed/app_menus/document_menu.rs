@@ -27,9 +27,9 @@ pub fn document_menu() -> Menu {
         export_submenu(),
         MenuItem::separator(),
         MenuItem::submenu(Menu::new("Sync").items([
-            MenuItem::action("Turn On Auto Sync…", suzuri_sync::TurnOn),
-            MenuItem::action("Sync Now", suzuri_sync::SyncNow),
-            MenuItem::action("Turn Off Auto Sync", suzuri_sync::TurnOff),
+            MenuItem::action("Turn On Auto Sync…", oneide_sync::TurnOn),
+            MenuItem::action("Sync Now", oneide_sync::SyncNow),
+            MenuItem::action("Turn Off Auto Sync", oneide_sync::TurnOff),
         ])),
     ])
 }

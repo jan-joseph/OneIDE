@@ -1538,7 +1538,7 @@ pub struct TypesetPreviewSettingsContent {
 #[serde(rename_all = "snake_case")]
 pub enum LatexEngine {
     /// Use `latexmk` from the PATH, falling back to a managed TeX Live
-    /// installation that Suzuri downloads on first use.
+    /// installation that OneIDE downloads on first use.
     #[default]
     Auto,
     /// Drive `latexmk`, which picks the engine a document asks for and runs

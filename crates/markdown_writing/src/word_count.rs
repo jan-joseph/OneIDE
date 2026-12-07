@@ -556,7 +556,7 @@ mod tests {
     #[test]
     fn each_cjk_character_is_a_word() {
         assert_eq!(count_words("中文文本"), 4);
-        assert_eq!(count_words("用 Suzuri 写作"), 4);
+        assert_eq!(count_words("用 OneIDE 写作"), 4);
     }
 
     #[test]

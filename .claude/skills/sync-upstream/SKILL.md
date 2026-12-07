@@ -1,84 +1,56 @@
 ---
 name: sync-upstream
-description: Merge zed-industries/zed into Suzuri — report drift, preview conflicts, merge on a branch, verify in the order that surfaces API drift first, smoke-test, then open a PR to merge with a merge commit. Use when the user says "sync upstream", "merge upstream", "pull from zed", "how far behind are we", or types /sync-upstream.
+description: Check how far OneIDE is behind harrywang/suzuri, or merge Suzuri changes into OneIDE and prepare a sync PR.
 ---
 
-# Sync with upstream Zed
+# Sync OneIDE with Suzuri
 
-Suzuri tracks Zed's `main`. Zed lands roughly 15 commits a day, so **merge weekly**;
-a month is the hard ceiling. Conflict pain grows faster than linearly with drift —
-reconciling three overlapping refactors at once is far worse than three merges of one
-refactor each.
+OneIDE's immediate upstream is `harrywang/suzuri`. Zed changes enter this workflow through Suzuri. Run a sync when requested.
 
-**The conflict-free merge is the dangerous one.** A 41-commit merge once landed clean
-and still failed to compile because `image_resolver` had gained an `&App` parameter.
-Conflicts are loud; API drift is silent. That is why the check order below starts with
-the fork's own crates.
+## 1. Compare the two projects
 
-## 1. Measure the drift
+Confirm that `origin` points to `jan-joseph/OneIDE`. Fetch Suzuri by URL so a clone that already uses the remote name `upstream` for Zed can keep that configuration.
 
 ```sh
-git remote get-url upstream >/dev/null 2>&1 || git remote add upstream https://github.com/zed-industries/zed.git
-git fetch upstream main
-git rev-list --count HEAD..upstream/main
-git log -1 --format=%ad upstream/main
+git fetch origin main:refs/remotes/origin/main
+git fetch https://github.com/harrywang/suzuri.git main:refs/remotes/suzuri/main
+git rev-list --count origin/main..suzuri/main
+git log --oneline origin/main..suzuri/main
 ```
 
-Report the count and how long it has been. Then preview the damage without committing:
+If the count is zero, report that OneIDE already contains Suzuri's main branch. Otherwise, preview the merge without touching the working tree:
 
 ```sh
-git merge --no-commit --no-ff upstream/main >/dev/null 2>&1
-git diff --name-only --diff-filter=U
-git merge --abort
+git merge-tree --write-tree --name-only origin/main suzuri/main
 ```
 
-Also check whether upstream touched the files the fork's crates *call into* — drift here
-produces no conflicts at all:
-
-```sh
-for f in crates/editor/src/editor.rs crates/editor/src/display_map.rs \
-         crates/language/src/language.rs crates/markdown/src/markdown.rs \
-         crates/workspace/src/item.rs; do
-  n=$(git rev-list --count HEAD..upstream/main -- "$f")
-  [ "$n" -gt 0 ] && echo "$n  $f"
-done
-```
-
-Summarize for the user before merging: N commits, which conflicts, which risky APIs.
+Exit status 1 reports conflicts. Report the incoming commits and affected areas. For a drift report, finish here.
 
 ## 2. Merge on a branch
 
-Never merge straight onto `main`. Record the visual-test baselines (step 5) after creating
-the branch and before running `git merge`, because they have to show the pre-merge app.
+Start from the fetched OneIDE main in a clean worktree. If the current checkout contains local work, use a separate worktree for the sync.
 
 ```sh
-git checkout -b merge-upstream-$(date +%Y-%m-%d)
-git merge --no-ff upstream/main
+git switch -c "merge-suzuri-$(date +%Y-%m-%d)" origin/main
 ```
 
-## 3. Resolve
+Record the pre-merge visual baselines from step 5 in that worktree, then merge:
 
-Conflicts recur in the same handful of registration points, because the fork's features
-live in their own crates and only *register* into shared files:
+```sh
+git merge --no-ff suzuri/main
+```
 
-| File | What is ours |
-| --- | --- |
-| `Cargo.toml` | `pdf_viewer` / `typeset_preview` member and path entries |
-| `crates/zed/src/main.rs` | `markdown_live_preview::init`, `pdf_viewer::init`, `typeset_preview::init` |
-| `crates/zed/src/zed.rs` | `PdfViewToolbarControls` in the toolbar block |
-| `crates/zed/src/zed/quick_action_bar/preview.rs` | `PreviewTarget::Typeset` variant and its arms |
-| `crates/project_panel/src/project_panel.rs` | header buttons, refresh, typeset menu entry |
-| `crates/languages/src/lib.rs` | `markdown_oxide` module and its markdown adapter |
-| `assets/settings/default.json` | `autosave` default, live-preview settings |
+## 3. Resolve conflicts against the common ancestor
 
-Rules of thumb: **take upstream's rename, keep our addition** (e.g. upstream renamed
-`csv_preview` → `tabular_data_preview` while we had added a `Typeset` variant beside it).
-Never resolve by deleting an upstream change you do not understand — read the upstream
-commit first (`git log upstream/main -1 -- <file>`).
+Use `git diff origin/main...suzuri/main -- <path>` to see what Suzuri changed and
+`git diff suzuri/main...origin/main -- <path>` to see OneIDE's changes. The writing
+features are shared with Suzuri. Apply incoming fixes to the corresponding
+`crates/oneide_*` implementation when Suzuri edits a crate that OneIDE renamed.
 
-`git rerere` is enabled, so previously recorded resolutions replay automatically.
-`README.md` carries `merge=ours` and never conflicts; that driver needs
-`git config merge.ours.driver true` once per clone.
+Review the app icons, default themes, CLI and URL scheme, updater repository,
+release asset names, and sync workflow when those files change. Keep OneIDE's
+identifiers consistent across code and packaging. Merge README changes normally,
+preserving contributor credits and the fork lineage.
 
 ## 4. Verify, in this order
 
@@ -97,13 +69,8 @@ cargo nextest run -p markdown_live_preview -p pdf_viewer -p typeset_preview
 cargo nextest run -p project_panel -p languages
 ```
 
-The fork breaks a fixed set of upstream tests on every merge — 11 save-prompt tests in
-`workspace`/`zed` plus `project_panel tests::undo::undo_create_dirty_file` (the fork's
-`autosave` default in `assets/settings/default.json`), `zed tests::test_action_namespaces`
-(the fork's two extra action namespaces), and the `collab *_postgres` tests (no local
-database). See "Tests the fork breaks permanently" in CLAUDE.md. Before blaming a merge for
-anything else, check whether the fork touches the files involved at all:
-`git diff $(git merge-base upstream/main main) main -- <path>`.
+Include affected `oneide_*` crates in the checks. Compare unexpected failures with
+the pre-merge OneIDE commit before classifying them as existing failures.
 
 ## 5. Smoke-test the real app
 
@@ -143,8 +110,8 @@ another checkout; they are as old as whoever last recorded them.
 **GUI smoke script.** The runner never opens a PDF, compiles Typst or touches the
 project panel. [`smoke.sh`](smoke.sh) launches the real app as an isolated
 nightly-channel instance (its own data dir, auto-update off, so it runs safely beside
-the user's open Suzuri), drives it with keymap chords, and checks window titles, the
-compiled PDF on disk and `Suzuri.log`. It prints PASS/FAIL per check and exits non-zero on
+the user's open OneIDE), drives it with keymap chords, and checks window titles, the
+compiled PDF on disk and `OneIDE.log`. It prints PASS/FAIL per check and exits non-zero on
 any failure, leaving screenshots for review:
 
 ```sh
@@ -161,15 +128,15 @@ is a regression only if it repeats on a rerun.
 **Bundle** only when the merge touched `script/bundle-*`, a release tag follows, or the
 user asks for the build installed, then point `smoke.sh` at the installed app (its
 default) instead of the debug binary. Installing replaces the copy the user is running:
-quit it first with `osascript -e 'tell application id "app.suzuri.Suzuri" to quit'`
+quit it first with `osascript -e 'tell application id "app.oneide.OneIDE" to quit'`
 (autosave is on) and relaunch it afterwards.
 
 ```sh
-LK_CUSTOM_WEBRTC=$HOME/.cache/suzuri-webrtc/mac-arm64-release \
+LK_CUSTOM_WEBRTC=$HOME/.cache/oneide-webrtc/mac-arm64-release \
 MACOS_SIGNING_KEY=17F4C95D6660786229871DFD1B491A1AC2A326DB \
   DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer ./script/bundle-mac \
-  && rm -rf /Applications/Suzuri.app \
-  && cp -R target/aarch64-apple-darwin/release/dmg/Suzuri.app /Applications/
+  && rm -rf /Applications/OneIDE.app \
+  && cp -R target/aarch64-apple-darwin/release/dmg/OneIDE.app /Applications/
 ```
 
 `MACOS_SIGNING_KEY` must be the certificate's SHA-1 hash, not its name: `bundle-mac`
@@ -180,29 +147,18 @@ trailing `; echo $?` hides failure.
 
 ## 6. Open a pull request
 
-Push the branch and open a PR; do not push to `main` yourself. The user merges it.
+Push the sync branch to OneIDE and open the PR against OneIDE's main branch:
 
 ```sh
-git push -u origin merge-upstream-<date>
-gh pr create --base main --head merge-upstream-<date> \
-  --title "Merge upstream Zed main (<date>)" --body-file <body.md>
+sync_branch=$(git branch --show-current)
+git push -u origin "$sync_branch"
+gh pr create --repo jan-joseph/OneIDE --base main --head "$sync_branch" \
+  --title "Merge Suzuri main into OneIDE" --body-file <body.md>
 ```
 
-Open the body with this warning, because the repo squash-merges by convention:
+Include the Suzuri commit, incoming commit count, conflict resolutions, and verification results. Request **Create a merge commit** so OneIDE's main retains the Suzuri commit as an ancestor for the next sync. Follow the release notes format in `AGENTS.md`. If OneIDE's main advances during review, fetch and merge `origin/main` into the sync branch to preserve that history.
 
-> **Merge with "Create a merge commit", not squash.** Squashing flattens the upstream
-> merge, and the next sync would re-merge every commit in it.
-
-A squash leaves `main` without upstream as a parent, so the next `git merge upstream/main`
-replays the whole range and conflicts all over again. Then give the commit count, a
-table of each conflict and how it was resolved, any change to the "Pending upstream"
-table in CLAUDE.md, and the step 4 and 5 results, with the permanently broken tests named
-as such. End with `Release Notes:` and `- N/A`.
-
-If `main` moves before the PR is merged, merge `origin/main` into the branch (as
-`merge-upstream-2026-09-29` did) rather than rebasing, which would rewrite the merge.
-
-Offer a release tag (`suzuri-vX.Y.Z`) only if the user wants the merge shipped — tagging
+Offer a release tag (`oneide-vX.Y.Z`) only if the user wants the merge shipped — tagging
 triggers the full signed-and-notarized build, which takes hours on hosted runners.
 
 ## 7. Sweep stale build artifacts
@@ -214,7 +170,7 @@ touched in the last 30 days so the hot cache survives:
 
 ```sh
 setopt nullglob 2>/dev/null  # zsh errors on an unmatched glob and aborts the loop
-for d in . .claude/worktrees/* ../suzuri-upstream; do
+for d in . .claude/worktrees/* ../oneide-upstream; do
   [ -d "$d/target" ] && cargo sweep --time 30 "$d"
 done
 df -h / | tail -1

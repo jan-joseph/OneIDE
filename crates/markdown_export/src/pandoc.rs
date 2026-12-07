@@ -2,12 +2,12 @@
 //!
 //! A Pandoc already on the PATH is always preferred: it is the user's own, it
 //! is likely newer, and on a machine that writes papers it is usually there
-//! already. Only when none is found does Suzuri fetch a pinned release into
+//! already. Only when none is found does OneIDE fetch a pinned release into
 //! its data directory, the same bargain the typeset preview strikes for Typst
 //! and TeX Live.
 //!
 //! PDF output needs a typesetting engine of its own, and the default here is
-//! Typst rather than LaTeX. Suzuri already provisions Typst for the live
+//! Typst rather than LaTeX. OneIDE already provisions Typst for the live
 //! preview, so a PDF export on a machine with no TeX installation costs
 //! nothing extra, where routing through LaTeX would mean a TeX Live download
 //! measured in hundreds of megabytes.
@@ -257,7 +257,7 @@ fn pandoc_asset() -> Result<(String, AssetKind)> {
 }
 
 /// Pandoc's markdown, tuned to read a note the way the preview shows it.
-/// `mark` carries `==highlight==` through, and the rest of Suzuri's syntax is
+/// `mark` carries `==highlight==` through, and the rest of OneIDE's syntax is
 /// rewritten before Pandoc sees it. The preview is the editor, so every source
 /// line stays its own line, and a bare URL is a link. Pandoc's own syntax that
 /// the preview shows as plain text is turned off, so `x^2^`, `| a line`,

@@ -23,7 +23,7 @@ mod model_selector;
 mod model_selector_popover;
 mod profile_selector;
 // SUZURI: "Open Thread in Claude Code" in the agent panel menu.
-mod suzuri_open_in_claude_code;
+mod oneide_open_in_claude_code;
 mod system_notifications;
 mod terminal_codegen;
 mod terminal_inline_assistant;

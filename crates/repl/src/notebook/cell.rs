@@ -1675,7 +1675,7 @@ mod tests {
 
     // SUZURI: begin. The cell's editor doubles as its rendered state.
     #[gpui::test]
-    fn suzuri_markdown_cell_renders_through_live_preview_until_focused(cx: &mut TestAppContext) {
+    fn oneide_markdown_cell_renders_through_live_preview_until_focused(cx: &mut TestAppContext) {
         init_test(cx);
         cx.update(markdown_live_preview::init);
 

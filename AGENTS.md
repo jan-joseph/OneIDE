@@ -1,3 +1,7 @@
+# Project identity
+
+Use **OneIDE** for the application and `oneide` for its CLI and URL scheme. OneIDE is a fork of Suzuri, which is based on Zed. Preserve upstream contributor credits, license notices, and inherited `SUZURI:` source comments verbatim. No upstream merge schedule has been established.
+
 # Rust coding guidelines
 
 * Prioritize code correctness and clarity. Speed and efficiency are secondary priorities unless otherwise specified.
@@ -132,6 +136,8 @@ While updating an entity (`cx: Context<T>`), it can emit an event using `cx.emit
 Other entities can then register a callback to handle these events by doing `cx.subscribe(other_entity, |this, other_entity, event, cx| ...)`. This will return a `Subscription` which deregisters the callback when dropped.  Typically `cx.subscribe` happens when creating a new entity and the subscriptions are stored in a `_subscriptions: Vec<Subscription>` field.
 
 ## Build guidelines
+
+- GitHub device sign-in for folder sync uses the public `ONEIDE_GITHUB_CLIENT_ID` at build time. Release builds read it from the GitHub Actions repository variable of the same name.
 
 - Use `./script/clippy` instead of `cargo clippy`
 

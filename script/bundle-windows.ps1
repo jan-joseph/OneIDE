@@ -310,22 +310,22 @@ function BuildInstaller {
             $appAppxFullName = "ZedIndustries.Zed.Nightly_1.0.0.0_neutral__japxn1gcva8rg"
         }
         "dev" {
-            # Suzuri branding: installer-facing values only. The mutex, exe
+            # OneIDE branding: installer-facing values only. The mutex, exe
             # name, AppUserModelID, and appx identity stay Zed's — they are
             # contracts with the code and AppxManifest, not branding. The
-            # AppId GUID is Suzuri's own so installs never collide with a
+            # AppId GUID is OneIDE's own so installs never collide with a
             # real Zed Dev.
-            $appId = "{{399CDA59-271B-4C3E-B9E8-C478EED45AA6}"
-            $appIconName = "app-icon-suzuri"
-            $appName = "Suzuri"
-            $appDisplayName = "Suzuri"
-            $appSetupName = "suzuri-windows-$Architecture"
+            $appId = "{{ADF89F6D-CF1E-478D-991C-ED3E129B532C}"
+            $appIconName = "app-icon-oneide"
+            $appName = "OneIDE"
+            $appDisplayName = "OneIDE"
+            $appSetupName = "oneide-windows-$Architecture"
             # The mutex name here should match the mutex name in crates\zed\src\zed\windows_only_instance.rs
             $appMutex = "Zed-Dev-Instance-Mutex"
             $appExeName = "Zed"
             $regValueName = "ZedDev"
             $appUserId = "ZedIndustries.Zed.Dev"
-            $appShellNameShort = "S&uzuri"
+            $appShellNameShort = "&OneIDE"
             $appAppxFullName = "ZedIndustries.Zed.Dev_1.0.0.0_neutral__japxn1gcva8rg"
         }
         default {
@@ -356,7 +356,7 @@ function BuildInstaller {
         "SourceDir"      = "$env:ZED_WORKSPACE"
         "AppxFullName"   = $appAppxFullName
         # SUZURI: dev is Suzuri, which registers suzuri:// and leaves zed:// to Zed.
-        "UrlScheme"      = $(if ($channel -eq "dev") { "suzuri" } else { "zed" })
+        "UrlScheme"      = $(if ($channel -eq "dev") { "oneide" } else { "zed" })
     }
 
     $defs = @()

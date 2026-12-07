@@ -5800,7 +5800,7 @@ impl AgentPanel {
                                 // SUZURI: computed here because the entry below moves the view.
                                 let claude_resume_task =
                                     root_thread_view.as_ref().and_then(|view| {
-                                        crate::suzuri_open_in_claude_code::claude_resume_task(
+                                        crate::oneide_open_in_claude_code::claude_resume_task(
                                             view.read(cx).thread.read(cx),
                                         )
                                     });
@@ -5826,7 +5826,7 @@ impl AgentPanel {
                                     let workspace = workspace.clone();
                                     menu = menu.entry("Open Thread in Claude Code", None, {
                                         move |window, cx| {
-                                            crate::suzuri_open_in_claude_code::open_in_claude_code(
+                                            crate::oneide_open_in_claude_code::open_in_claude_code(
                                                 task.clone(),
                                                 &workspace,
                                                 window,

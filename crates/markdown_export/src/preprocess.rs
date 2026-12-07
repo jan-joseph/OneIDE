@@ -1,4 +1,4 @@
-//! Rewrites Suzuri's markdown into the dialect Pandoc reads.
+//! Rewrites OneIDE's markdown into the dialect Pandoc reads.
 //!
 //! The preview understands a set of Obsidian extensions Pandoc has never heard
 //! of, and handed the source unchanged Pandoc does not merely ignore them: a
@@ -8,7 +8,7 @@
 //! sees the document.
 //!
 //! Two syntaxes are deliberately left alone. Pandoc citations (`[@key]`) are
-//! Pandoc's own, which is the reason Suzuri writes them in the first place, and
+//! Pandoc's own, which is the reason OneIDE writes them in the first place, and
 //! `==highlights==` are handled by enabling Pandoc's `mark` extension rather
 //! than by rewriting them here.
 //!

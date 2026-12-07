@@ -1,8 +1,8 @@
-//! Citation keys Suzuri mints for entries it adds to the vault library.
+//! Citation keys OneIDE mints for entries it adds to the vault library.
 //!
 //! Zotero stores a citation key but never generates one; Better BibTeX is
 //! the only generator in the ecosystem, and its keys routinely break Typst
-//! (a trailing period, a slash). Suzuri mints its own and pins them in
+//! (a trailing period, a slash). OneIDE mints its own and pins them in
 //! `refs.bib`, constrained to the intersection of what pandoc, Typst labels
 //! and BibTeX all accept: ASCII letters and digits, with `_` and `-` allowed
 //! inside but never at either end.

@@ -1,6 +1,6 @@
 //! The vault's own bibliography, `refs/refs.bib`, and how an entry gets in.
 //!
-//! The file is append-only from Suzuri's side. Entries already there are
+//! The file is append-only from OneIDE's side. Entries already there are
 //! never reserialized, so a hand-edited entry keeps its formatting and a
 //! key that is cited somewhere is never rewritten.
 

@@ -1963,10 +1963,10 @@ async fn test_clicking_a_wikilink_opens_the_note(cx: &mut TestAppContext) {
     assert_eq!(active_file(cx).as_deref(), Some("Method.md"));
 
     // A web link goes to the browser, but an app link stays in the app: the
-    // OS would hand zed:// to Zed, since Suzuri registers suzuri:// instead.
+    // OS would hand zed:// to Zed, since OneIDE registers oneide:// instead.
     cx.update(|window, cx| open_markdown_link(&link, "https://example.com", window, cx));
     assert_eq!(cx.opened_url().as_deref(), Some("https://example.com"));
-    for app_link in ["zed://settings/theme", "suzuri://settings/theme"] {
+    for app_link in ["zed://settings/theme", "oneide://settings/theme"] {
         cx.update(|window, cx| open_markdown_link(&link, app_link, window, cx));
         cx.run_until_parked();
         assert_eq!(cx.opened_url().as_deref(), Some("https://example.com"));
@@ -2218,11 +2218,11 @@ async fn test_clicking_a_link_in_a_callout_or_embed_opens_it(cx: &mut TestAppCon
 fn test_wikilink_link_text() {
     assert_eq!(
         wikilink_link_text("[[Method]]"),
-        "[Method](<suzuri-wikilink:Method>)"
+        "[Method](<oneide-wikilink:Method>)"
     );
     assert_eq!(
         wikilink_link_text(r"see [[Method#Sampling\|the method]] here"),
-        "see [the method](<suzuri-wikilink:Method#Sampling>) here"
+        "see [the method](<oneide-wikilink:Method#Sampling>) here"
     );
     // What link syntax cannot carry stays the plain display text.
     assert_eq!(wikilink_link_text("[[a>b]]"), "a>b");
@@ -6382,13 +6382,13 @@ async fn test_heading_on_first_buffer_row(cx: &mut TestAppContext) {
 
     // A heading on row 0 uses native line typography rather than a replacement block.
     cx.set_state(indoc::indoc! {"
-        # Suzuri
+        # OneIDE
 
         bodyˇ
     "});
     cx.executor().run_until_parked();
     assert_eq!(applied_block_count(&mut cx), 0);
-    assert_eq!(cx.display_text(), "Suzuri\n\nbody\n");
+    assert_eq!(cx.display_text(), "OneIDE\n\nbody\n");
 
     // Deleting a leading empty line from the heading's start (where the
     // cursor lands when the rendered heading is clicked) must merge the
@@ -6397,14 +6397,14 @@ async fn test_heading_on_first_buffer_row(cx: &mut TestAppContext) {
     // through replace blocks.
     cx.set_state(indoc::indoc! {"
 
-        ˇ# Suzuri
+        ˇ# OneIDE
 
         body
     "});
     cx.executor().run_until_parked();
     cx.dispatch_action(editor::actions::Backspace);
     cx.executor().run_until_parked();
-    assert_eq!(cx.buffer_text(), "# Suzuri\n\nbody\n");
+    assert_eq!(cx.buffer_text(), "# OneIDE\n\nbody\n");
     assert_eq!(applied_block_count(&mut cx), 0);
 
     cx.update_editor(|editor, window, cx| {
@@ -6419,7 +6419,7 @@ async fn test_heading_on_first_buffer_row(cx: &mut TestAppContext) {
     // before deletions bordering a block were taken over by the addon.
     cx.set_state(indoc::indoc! {"
         ˇ
-        # Suzuri
+        # OneIDE
 
         body
     "});
@@ -6427,7 +6427,7 @@ async fn test_heading_on_first_buffer_row(cx: &mut TestAppContext) {
     assert_eq!(applied_block_count(&mut cx), 0);
     cx.dispatch_action(editor::actions::Delete);
     cx.executor().run_until_parked();
-    assert_eq!(cx.buffer_text(), "# Suzuri\n\nbody\n");
+    assert_eq!(cx.buffer_text(), "# OneIDE\n\nbody\n");
 }
 
 #[gpui::test]
@@ -6435,7 +6435,7 @@ async fn test_click_on_widget_text_reveals_at_that_character(cx: &mut TestAppCon
     let mut cx = markdown_test_context(cx).await;
 
     cx.set_state(indoc::indoc! {"
-        > Suzuri
+        > OneIDE
 
         bodyˇ
     "});
@@ -6489,7 +6489,7 @@ async fn test_click_on_widget_text_reveals_at_that_character(cx: &mut TestAppCon
             .to_offset(&snapshot)
             .0
     });
-    assert_eq!(head, "> Suzuri".len());
+    assert_eq!(head, "> OneIDE".len());
 }
 
 /// `register_editor` attaches to every full editor, and the git panel and

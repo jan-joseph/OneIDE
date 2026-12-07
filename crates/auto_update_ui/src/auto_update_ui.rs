@@ -311,7 +311,7 @@ fn show_update_notification(cx: &mut App) {
     version.build = semver::BuildMetadata::EMPTY;
     // SUZURI: Suzuri ships on the dev channel, whose display name is "Zed Dev".
     let app_name = match ReleaseChannel::global(cx) {
-        ReleaseChannel::Dev => "Suzuri",
+        ReleaseChannel::Dev => "OneIDE",
         channel => channel.display_name(),
     };
 

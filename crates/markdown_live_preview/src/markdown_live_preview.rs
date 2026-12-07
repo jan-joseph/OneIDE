@@ -299,7 +299,7 @@ fn register_editor(editor: &mut Editor, window: Option<&mut Window>, cx: &mut Co
             let file = buffer.read(cx).file()?;
             Some(language::LocalFile::abs_path(file.as_local()?, cx))
         })
-        .is_some_and(|path| suzuri_recovery::should_disable_live_preview(&path, cx));
+        .is_some_and(|path| oneide_recovery::should_disable_live_preview(&path, cx));
 
     let mut subscriptions = Vec::new();
     subscriptions.push(
@@ -1234,13 +1234,13 @@ impl CalloutKind {
     }
 
     /// The callout's accent, taken from the theme's status palette so both
-    /// Suzuri Light and Dark stay legible without pinning hex values.
+    /// OneIDE Light and Dark stay legible without pinning hex values.
     fn accent(self, cx: &App) -> Hsla {
         let status = cx.theme().status();
         match self {
             // Obsidian gives `example` a purple of its own, but the status
             // palette has no purple: `hint` is blue in Zed's base theme and
-            // grey in Suzuri's, which would make this family collide with
+            // grey in OneIDE's, which would make this family collide with
             // `note` under one theme and with `quote` under the other. It
             // takes `info` and leans on its book icon to stay distinct.
             Self::Note | Self::Abstract | Self::Todo | Self::Example => status.info,
@@ -1529,7 +1529,7 @@ fn apply_emphasis_highlights(
     // A highlighter mark reads as a wash of color behind the text rather than
     // a chip, so it is the one decoration that wants a warm, saturated
     // background; deriving it from the theme's warning hue keeps it legible
-    // in both Suzuri Light and Dark instead of pinning a yellow that only
+    // in both OneIDE Light and Dark instead of pinning a yellow that only
     // works in one.
     let highlight_background = cx.theme().status().warning.opacity(0.28);
     let tag_background = cx.theme().status().info_background;
@@ -3906,7 +3906,7 @@ fn code_span_ranges(text: &str) -> Vec<Range<usize>> {
 /// cell, a callout, an embed) is rewritten to, so the widget's link click can
 /// tell it from a markdown link and open the note by name, as clicking a
 /// wikilink in the body does.
-const RENDERED_WIKILINK_SCHEME: &str = "suzuri-wikilink:";
+const RENDERED_WIKILINK_SCHEME: &str = "oneide-wikilink:";
 
 /// Wikilinks are concealed on the buffer text by `scan_wikilinks`, but a
 /// table cell, callout body, or embed is rendered by the markdown crate,
@@ -7172,9 +7172,9 @@ fn open_markdown_link_from(
                 .all(|character| character.is_ascii_alphanumeric() || "+-.".contains(character))
     });
     if has_scheme {
-        // Through the OS, a zed:// link would reach Zed itself, since Suzuri
-        // registers suzuri:// instead. Both are Suzuri's own commands here.
-        if destination.starts_with("zed://") || destination.starts_with("suzuri://") {
+        // Through the OS, a zed:// link would reach Zed itself, since OneIDE
+        // registers oneide:// instead. Both are OneIDE's own commands here.
+        if destination.starts_with("zed://") || destination.starts_with("oneide://") {
             window.dispatch_action(
                 Box::new(zed_actions::OpenZedUrl {
                     url: destination.into(),

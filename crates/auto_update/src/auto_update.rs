@@ -276,7 +276,7 @@ pub fn init(client: Arc<Client>, cx: &mut App) {
     // SUZURI: on the dev channel the running app is a Suzuri release, whose
     // version line is unrelated to the Zed base's `AppVersion`.
     let version = match ReleaseChannel::try_global(cx) {
-        Some(ReleaseChannel::Dev) => suzuri_update::SUZURI_VERSION
+        Some(ReleaseChannel::Dev) => oneide_update::ONEIDE_VERSION
             .parse()
             .unwrap_or_else(|_| release_channel::AppVersion::global(cx)),
         _ => release_channel::AppVersion::global(cx),
@@ -369,7 +369,7 @@ pub fn release_notes_url(cx: &mut App) -> Option<String> {
             let mut version = AutoUpdater::get(cx)?.read(cx).current_version();
             version.pre = semver::Prerelease::EMPTY;
             version.build = semver::BuildMetadata::EMPTY;
-            suzuri_update::release_page_url(&version)
+            oneide_update::release_page_url(&version)
         }
     };
     Some(url)
@@ -700,13 +700,13 @@ impl AutoUpdater {
         // install Zed over Suzuri.
         if asset == "zed-remote-server" {
             return Ok(ReleaseAsset {
-                version: suzuri_update::SUZURI_VERSION.to_string(),
-                url: suzuri_update::remote_server_download_url(os, arch),
+                version: oneide_update::ONEIDE_VERSION.to_string(),
+                url: oneide_update::remote_server_download_url(os, arch),
             });
         }
         if asset == "zed" && release_channel == ReleaseChannel::Dev {
             let http_client = this.read_with(cx, |this, _| this.client.http_client());
-            let release = suzuri_update::latest_app_release(http_client, os, arch).await?;
+            let release = oneide_update::latest_app_release(http_client, os, arch).await?;
             return Ok(ReleaseAsset {
                 version: release.version.to_string(),
                 url: release.download_url,
@@ -1189,7 +1189,7 @@ async fn install_release_linux(
 
     // SUZURI: the tarball's top-level folder is `suzuri.app` on every channel,
     // and so is the folder a running build lives in; see script/bundle-linux.
-    let app_folder_name = "suzuri.app".to_string();
+    let app_folder_name = "oneide.app".to_string();
 
     let from = extracted.join(&app_folder_name);
     let mut to = home_dir.join(".local");

@@ -3,7 +3,7 @@ import Foundation
 // `winfo list` prints every on-screen layer-0 window as "owner|pid|id|x|y|w|h".
 // `winfo <owner>` prints "id x y w h" for that owner's largest window.
 let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
-let mode = CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : "Suzuri"
+let mode = CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : "OneIDE"
 var best: (Int, CGRect)? = nil
 for window in list {
     guard let name = window[kCGWindowOwnerName as String] as? String,

@@ -1286,7 +1286,7 @@ fn register_actions(
         .register_action(|_, _: &install_cli::RegisterZedScheme, window, cx| {
             cx.spawn_in(window, async move |workspace, cx| {
                 // SUZURI: Suzuri claims its own scheme; zed:// stays with Zed (suzuri#140).
-                cx.update(|_, cx| cx.register_url_scheme("suzuri"))?.await?;
+                cx.update(|_, cx| cx.register_url_scheme("oneide"))?.await?;
                 workspace.update_in(cx, |workspace, _, cx| {
                     struct RegisterZedScheme;
 
@@ -1294,7 +1294,7 @@ fn register_actions(
                         Toast::new(
                             NotificationId::unique::<RegisterZedScheme>(),
                             format!(
-                                "suzuri:// links will now open in {}.",
+                                "oneide:// links will now open in {}.",
                                 ReleaseChannel::global(cx).display_name()
                             ),
                         ),
@@ -1546,7 +1546,7 @@ fn open_about_window(cx: &mut App) {
     fn about_window_icon(release_channel: ReleaseChannel) -> Arc<Image> {
         let bytes = match release_channel {
             // SUZURI: dev is Suzuri's shipping channel, so it gets the Suzuri icon.
-            ReleaseChannel::Dev => include_bytes!("../resources/app-icon-suzuri.png").as_slice(),
+            ReleaseChannel::Dev => include_bytes!("../resources/app-icon-oneide.png").as_slice(),
             ReleaseChannel::Nightly => {
                 include_bytes!("../resources/app-icon-nightly.png").as_slice()
             }
@@ -1583,8 +1583,8 @@ fn open_about_window(cx: &mut App) {
             // SUZURI: Suzuri ships on the dev channel, so display_name() would
             // read "Zed Dev"; show Suzuri's own version with the Zed base.
             let message: SharedString = format!(
-                "Suzuri {} (Zed {version}) {debug}",
-                suzuri_update::SUZURI_VERSION
+                "OneIDE {} (Zed {version}) {debug}",
+                oneide_update::ONEIDE_VERSION
             )
             .into();
             let commit = AppCommitSha::try_global(cx)

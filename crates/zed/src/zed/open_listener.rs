@@ -157,7 +157,7 @@ impl OpenRequest {
         for url in request.urls {
             // SUZURI: suzuri:// is Suzuri's registered scheme (suzuri#140); every
             // handler below matches zed://, which Suzuri still accepts.
-            let url = match url.strip_prefix("suzuri://") {
+            let url = match url.strip_prefix("oneide://") {
                 Some(rest) => format!("zed://{rest}"),
                 None => url,
             };
@@ -1778,7 +1778,7 @@ mod tests {
     // SUZURI: Suzuri registers suzuri:// with the OS (suzuri#140), so those
     // links must reach the same handlers as zed://.
     #[gpui::test]
-    fn test_parse_suzuri_scheme_urls(cx: &mut TestAppContext) {
+    fn test_parse_oneide_scheme_urls(cx: &mut TestAppContext) {
         let _app_state = init_test(cx);
         let parse = |url: &str, cx: &mut TestAppContext| {
             cx.update(|cx| {
@@ -1794,10 +1794,10 @@ mod tests {
         };
 
         assert!(matches!(
-            parse("suzuri://", cx).kind,
+            parse("oneide://", cx).kind,
             Some(OpenRequestKind::FocusApp)
         ));
-        match parse("suzuri://settings/theme", cx).kind {
+        match parse("oneide://settings/theme", cx).kind {
             Some(OpenRequestKind::Setting { setting_path }) => {
                 assert_eq!(setting_path.as_deref(), Some("theme"))
             }

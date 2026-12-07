@@ -21,7 +21,8 @@ pub enum VectorName {
     ProUserStamp,
     StudentStamp,
     // SUZURI: resolves to images/suzuri_logo.svg for branded surfaces.
-    SuzuriLogo,
+    #[strum(serialize = "oneide_logo")]
+    OneIdeLogo,
     ZedLogo,
     ZedXCopilot,
 }
