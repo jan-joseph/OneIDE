@@ -10201,7 +10201,7 @@ impl Panel for GitPanel {
     }
 
     fn activation_priority(&self) -> u32 {
-        3
+        4
     }
 
     fn hide_button_setting(&self, _: &App) -> Option<workspace::HideStatusItem> {

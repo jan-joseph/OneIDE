@@ -1912,7 +1912,7 @@ impl Panel for ToolsPanel {
     }
 
     fn activation_priority(&self) -> u32 {
-        2
+        3
     }
 
     fn hide_button_setting(&self, _: &App) -> Option<workspace::HideStatusItem> {
