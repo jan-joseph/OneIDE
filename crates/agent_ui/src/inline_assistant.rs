@@ -46,7 +46,7 @@ use project::{DisableAiSettings, Project};
 use prompt_store::PromptBuilder;
 use settings::{Settings, SettingsStore};
 
-use terminal_view::{TerminalView, terminal_panel::TerminalPanel};
+use terminal_view::{TerminalView, terminal_panel::ToolsPanel};
 use ui::prelude::*;
 use util::{RangeExt, ResultExt, maybe};
 use workspace::{Toast, Workspace, dock::Panel, notifications::NotificationId};
@@ -134,7 +134,7 @@ impl InlineAssistant {
             let Some(workspace) = workspace_weak.upgrade() else {
                 return;
             };
-            let Some(terminal_panel) = workspace.read(cx).panel::<TerminalPanel>(cx) else {
+            let Some(terminal_panel) = workspace.read(cx).panel::<ToolsPanel>(cx) else {
                 return;
             };
             let enabled = AgentSettings::get_global(cx).enabled(cx);
@@ -145,7 +145,7 @@ impl InlineAssistant {
         .detach();
 
         cx.observe(workspace, |workspace, cx| {
-            let Some(terminal_panel) = workspace.read(cx).panel::<TerminalPanel>(cx) else {
+            let Some(terminal_panel) = workspace.read(cx).panel::<ToolsPanel>(cx) else {
                 return;
             };
             let enabled = AgentSettings::get_global(cx).enabled(cx);
@@ -1460,7 +1460,7 @@ impl InlineAssistant {
         window: &mut Window,
         cx: &mut App,
     ) -> Option<InlineAssistTarget> {
-        if let Some(terminal_panel) = workspace.panel::<TerminalPanel>(cx)
+        if let Some(terminal_panel) = workspace.panel::<ToolsPanel>(cx)
             && terminal_panel
                 .read(cx)
                 .focus_handle(cx)

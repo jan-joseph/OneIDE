@@ -55,7 +55,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 use std::{rc::Rc, time::Duration};
-use terminal_view::terminal_panel::TerminalPanel;
+use terminal_view::terminal_panel::ToolsPanel;
 use text::Anchor;
 use theme_settings::{AgentBufferFontSize, AgentUiFontSize};
 use ui::{
@@ -2789,7 +2789,7 @@ impl ConversationView {
         window: &mut Window,
         cx: &mut App,
     ) -> Task<Result<()>> {
-        let Some(terminal_panel) = workspace.read(cx).panel::<TerminalPanel>(cx) else {
+        let Some(terminal_panel) = workspace.read(cx).panel::<ToolsPanel>(cx) else {
             return Task::ready(Err(anyhow!("Terminal panel is unavailable")));
         };
 

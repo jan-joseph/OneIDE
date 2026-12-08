@@ -33,6 +33,13 @@ pub enum PanelEvent {
 
 pub use proto::PanelId;
 
+pub struct PanelButtonAction {
+    pub selected: bool,
+    pub icon: ui::IconName,
+    pub tooltip: &'static str,
+    pub action: Box<dyn Action>,
+}
+
 pub trait Panel: Focusable + EventEmitter<PanelEvent> + Render + Sized {
     fn persistent_name() -> &'static str;
     fn panel_key() -> &'static str;
@@ -71,6 +78,12 @@ pub trait Panel: Focusable + EventEmitter<PanelEvent> + Render + Sized {
     fn icon(&self, window: &Window, cx: &App) -> Option<ui::IconName>;
     fn icon_tooltip(&self, window: &Window, cx: &App) -> Option<&'static str>;
     fn toggle_action(&self) -> Box<dyn Action>;
+    fn button_matches_active_item(&self, _: &App) -> bool {
+        true
+    }
+    fn companion_button(&self, _: &Window, _: &App) -> Option<PanelButtonAction> {
+        None
+    }
     fn icon_label(&self, _window: &Window, _: &App) -> Option<String> {
         None
     }
@@ -122,6 +135,10 @@ pub trait PanelHandle: Send + Sync {
     fn icon(&self, window: &Window, cx: &App) -> Option<ui::IconName>;
     fn icon_tooltip(&self, window: &Window, cx: &App) -> Option<&'static str>;
     fn toggle_action(&self, window: &Window, cx: &App) -> Box<dyn Action>;
+    fn button_matches_active_item(&self, cx: &App) -> bool;
+    fn companion_button(&self, _: &Window, _cx: &App) -> Option<PanelButtonAction> {
+        None
+    }
     fn icon_label(&self, window: &Window, cx: &App) -> Option<String>;
     fn panel_focus_handle(&self, cx: &App) -> FocusHandle;
     /// See `Panel::activation_focus_handle`.
@@ -233,6 +250,13 @@ where
 
     fn toggle_action(&self, _: &Window, cx: &App) -> Box<dyn Action> {
         self.read(cx).toggle_action()
+    }
+
+    fn button_matches_active_item(&self, cx: &App) -> bool {
+        self.read(cx).button_matches_active_item(cx)
+    }
+    fn companion_button(&self, window: &Window, cx: &App) -> Option<PanelButtonAction> {
+        self.read(cx).companion_button(window, cx)
     }
 
     fn icon_label(&self, window: &Window, cx: &App) -> Option<String> {
@@ -1369,6 +1393,18 @@ impl Render for Dock {
 }
 
 impl PanelButtons {
+    fn icon_button(
+        id: impl Into<gpui::ElementId>,
+        icon: IconName,
+        label: &'static str,
+    ) -> IconButton {
+        IconButton::new(id, icon)
+            .icon_size(IconSize::Custom(rems(1.5)))
+            .size(ButtonSize::Medium)
+            .tab_index(0isize)
+            .aria_label(label)
+    }
+
     pub fn new(dock: Entity<Dock>, cx: &mut Context<Self>) -> Self {
         cx.observe(&dock, |_, _, cx| cx.notify()).detach();
         let settings_subscription = cx.observe_global::<SettingsStore>(|_, cx| cx.notify());
@@ -1413,7 +1449,8 @@ impl Render for PanelButtons {
                 let dock_for_menu = dock_entity.clone();
                 let workspace_for_menu = workspace.clone();
 
-                let is_active_button = Some(i) == active_index && is_open;
+                let is_active_button =
+                    Some(i) == active_index && is_open && panel.button_matches_active_item(cx);
                 let (action, tooltip) = if is_active_button {
                     let action = dock.toggle_action();
 
@@ -1429,8 +1466,31 @@ impl Render for PanelButtons {
 
                 let focus_handle = dock.panel_button_focus_handle(window, cx);
                 let icon_label = entry.panel.icon_label(window, cx);
+                let companion_button = panel.companion_button(window, cx).map(|button| {
+                    let focus_handle = focus_handle.clone();
+                    let action = button.action.boxed_clone();
+                    Self::icon_button(
+                        (action.name(), button.selected as u64),
+                        button.icon,
+                        button.tooltip,
+                    )
+                    .toggle_state(button.selected)
+                    .on_click(move |_, window, cx| {
+                        window.focus(&focus_handle, cx);
+                        window.dispatch_action(action.boxed_clone(), cx);
+                    })
+                    .tooltip(move |_, cx| {
+                        Tooltip::for_action(button.tooltip, button.action.as_ref(), cx)
+                    })
+                    .into_any_element()
+                });
 
-                Some(
+                let focus_handle = if is_active_button {
+                    panel.activation_focus_handle(cx)
+                } else {
+                    focus_handle
+                };
+                Some((
                     right_click_menu(name)
                         .menu(move |window, cx| {
                             const POSITIONS: [DockPosition; 3] = [
@@ -1525,23 +1585,24 @@ impl Render for PanelButtons {
                         .trigger(move |is_active, _window, _cx| {
                             // Include active state in element ID to invalidate the cached
                             // tooltip when panel state changes (e.g., via keyboard shortcut)
-                            let button = IconButton::new((name, is_active_button as u64), icon)
-                                .icon_size(IconSize::Small)
-                                .toggle_state(is_active_button)
-                                .tab_index(0isize)
-                                .aria_label(icon_tooltip)
-                                .on_click({
-                                    let action = action.boxed_clone();
-                                    move |_, window, cx| {
-                                        window.focus(&focus_handle, cx);
-                                        window.dispatch_action(action.boxed_clone(), cx)
-                                    }
+                            let button = Self::icon_button(
+                                (name, is_active_button as u64),
+                                icon,
+                                icon_tooltip,
+                            )
+                            .toggle_state(is_active_button)
+                            .on_click({
+                                let action = action.boxed_clone();
+                                move |_, window, cx| {
+                                    window.focus(&focus_handle, cx);
+                                    window.dispatch_action(action.boxed_clone(), cx)
+                                }
+                            })
+                            .when(!is_active, |this| {
+                                this.tooltip(move |_window, cx| {
+                                    Tooltip::for_action(tooltip.clone(), &*action, cx)
                                 })
-                                .when(!is_active, |this| {
-                                    this.tooltip(move |_window, cx| {
-                                        Tooltip::for_action(tooltip.clone(), &*action, cx)
-                                    })
-                                });
+                            });
 
                             div().relative().child(button).when_some(
                                 icon_label
@@ -1550,8 +1611,10 @@ impl Render for PanelButtons {
                                     .and_then(|label| label.parse::<usize>().ok()),
                                 |this, count| this.child(CountBadge::new(count)),
                             )
-                        }),
-                )
+                        })
+                        .into_any_element(),
+                    companion_button,
+                ))
             })
             .collect();
 
@@ -1569,7 +1632,13 @@ impl Render for PanelButtons {
                         || dock.position == DockPosition::Right),
                 |this| this.child(Divider::vertical().color(DividerColor::Border)),
             )
-            .children(buttons)
+            .children(
+                buttons
+                    .into_iter()
+                    .flat_map(|(panel_button, companion_button)| {
+                        std::iter::once(panel_button).chain(companion_button)
+                    }),
+            )
             .when(has_buttons && dock.position == DockPosition::Left, |this| {
                 this.child(Divider::vertical().color(DividerColor::Border))
             })

@@ -7314,6 +7314,7 @@ dependencies = [
  "task",
  "telemetry",
  "terminal",
+ "terminal_view",
  "theme",
  "theme_settings",
  "time",

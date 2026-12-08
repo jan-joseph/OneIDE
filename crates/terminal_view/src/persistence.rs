@@ -1,6 +1,5 @@
 use anyhow::Result;
 use async_recursion::async_recursion;
-use collections::HashSet;
 use futures::future::join_all;
 use gpui::{AppContext as _, AsyncWindowContext, Axis, Entity, Task, WeakEntity};
 use project::Project;
@@ -21,7 +20,7 @@ use workspace::{
 
 use crate::{
     TerminalView, default_working_directory,
-    terminal_panel::{TerminalPanel, new_terminal_pane},
+    terminal_panel::{ToolsPanel, new_terminal_pane},
 };
 
 pub(crate) fn serialize_pane_group(
@@ -58,33 +57,30 @@ fn build_serialized_pane_group(
 }
 
 fn serialize_pane(pane: &Entity<Pane>, active: bool, cx: &mut App) -> SerializedPane {
-    let mut items_to_serialize = HashSet::default();
     let pane = pane.read(cx);
-    let children = pane
-        .items()
-        .filter_map(|item| {
-            let terminal_view = item.act_as::<TerminalView>(cx)?;
-            if terminal_view.read(cx).terminal().read(cx).task().is_some() {
-                None
-            } else {
-                let id = item.item_id().as_u64();
-                items_to_serialize.insert(id);
-                Some(id)
-            }
-        })
-        .collect::<Vec<_>>();
-    let active_item = pane
-        .active_item()
-        .map(|item| item.item_id().as_u64())
-        .filter(|active_id| items_to_serialize.contains(active_id));
-
-    let pinned_count = pane.pinned_count();
-    SerializedPane {
+    let mut serialized = SerializedPane {
         active,
-        children,
-        active_item,
-        pinned_count,
+        children: Vec::new(),
+        active_item: None,
+        pinned_count: 0,
+    };
+    for (index, item) in pane.items().enumerate() {
+        let Some(view) = item.act_as::<TerminalView>(cx) else {
+            continue;
+        };
+        if view.read(cx).terminal().read(cx).task().is_some() {
+            continue;
+        }
+        let id = item.item_id().as_u64();
+        serialized.children.push(id);
+        if index < pane.pinned_count() {
+            serialized.pinned_count += 1;
+        }
+        if index == pane.active_item_index() {
+            serialized.active_item = Some(id);
+        }
     }
+    serialized
 }
 
 pub(crate) fn deserialize_terminal_panel(
@@ -92,7 +88,7 @@ pub(crate) fn deserialize_terminal_panel(
     project: Entity<Project>,
     database_id: WorkspaceId,
     serialized_panel: SerializedTerminalPanel,
-    terminal_panel: WeakEntity<TerminalPanel>,
+    terminal_panel: WeakEntity<ToolsPanel>,
     window: &mut Window,
     cx: &mut App,
 ) -> Task<anyhow::Result<usize>> {
@@ -115,6 +111,12 @@ pub(crate) fn deserialize_terminal_panel(
                     });
                 })?;
                 restored_items
+            }
+            // An unsplit panel with no saved terminals starts its default shell on activation.
+            SerializedItems::WithSplits(SerializedPaneGroup::Pane(pane))
+                if pane.children.is_empty() =>
+            {
+                0
             }
             SerializedItems::WithSplits(serialized_pane_group) => {
                 let center_pane = deserialize_pane_group(
@@ -199,7 +201,7 @@ fn populate_pane_items(
 async fn deserialize_pane_group(
     workspace: WeakEntity<Workspace>,
     project: Entity<Project>,
-    panel: WeakEntity<TerminalPanel>,
+    panel: WeakEntity<ToolsPanel>,
     workspace_id: WorkspaceId,
     serialized: &SerializedPaneGroup,
     cx: &mut AsyncWindowContext,

@@ -48,6 +48,7 @@ use std::{
     time::{Duration, Instant},
 };
 use task::ResolvedTask;
+use terminal_view::terminal_panel::ToolsPanel;
 use zed_actions::{
     buffer_search,
     search::{SelectNextMatch, SelectPreviousMatch, ToggleCaseSensitive},
@@ -65,8 +66,10 @@ use ui::{
 };
 use util::{ResultExt, debug_panic};
 use workspace::{
-    ItemNavHistory, ModalView, Workspace,
+    ItemNavHistory, ModalView, Toast, Workspace,
+    dock::Panel as _,
     item::{Item, ItemEvent, TabTooltipContent},
+    notifications::NotificationId,
 };
 
 const COMMIT_CIRCLE_RADIUS: Pixels = px(4.5);
@@ -583,6 +586,10 @@ actions!(
     [
         /// Opens the Git Graph Tab.
         Open,
+        /// Opens the Git Graph in the tools panel.
+        OpenInTerminalPanel,
+        /// Shows or hides the Git Graph in the tools panel.
+        ToggleInTerminalPanel,
         /// Focuses the search field.
         FocusSearch,
         /// Focuses the next git graph tab stop.
@@ -1079,6 +1086,15 @@ pub fn init(cx: &mut App) {
     workspace::register_serializable_item::<GitGraph>(cx);
 
     cx.observe_new(|workspace: &mut workspace::Workspace, _, _| {
+        workspace.register_action(open_in_terminal_panel);
+        workspace.register_action(|workspace, _: &ToggleInTerminalPanel, window, cx| {
+            if terminal_graph_is_visible(workspace, window, cx) {
+                workspace.close_panel::<ToolsPanel>(window, cx);
+                workspace.active_pane().focus_handle(cx).focus(window, cx);
+            } else {
+                open_in_terminal_panel(workspace, &OpenInTerminalPanel, window, cx);
+            }
+        });
         workspace.register_action_renderer(|div, workspace, window, cx| {
             div.when_some(
                 resolve_file_history_target(workspace, window, cx),
@@ -1164,6 +1180,99 @@ pub fn init(cx: &mut App) {
         });
     })
     .detach();
+}
+
+pub(crate) fn terminal_graph_is_visible(workspace: &Workspace, window: &Window, cx: &App) -> bool {
+    let Some(panel) = workspace.panel::<ToolsPanel>(cx) else {
+        return false;
+    };
+    let position = panel.read(cx).position(window, cx);
+    let dock = workspace.dock_at_position(position).read(cx);
+    dock.visible_panel()
+        .is_some_and(|visible| visible.panel_id() == panel.entity_id())
+        && workspace.zoomed_item().is_none_or(|zoomed| {
+            zoomed
+                .upgrade()
+                .is_some_and(|view| view.entity_id() == panel.entity_id())
+        })
+        && panel
+            .read(cx)
+            .pane()
+            .and_then(|pane| pane.read(cx).active_item())
+            .is_some_and(|item| item.downcast::<GitGraph>().is_some())
+}
+
+fn open_in_terminal_panel(
+    workspace: &mut Workspace,
+    _: &OpenInTerminalPanel,
+    window: &mut Window,
+    cx: &mut Context<Workspace>,
+) {
+    let project = workspace.project().read(cx);
+    let Some(repository) = project.active_repository(cx) else {
+        workspace.show_toast(
+            Toast::new(
+                NotificationId::unique::<OpenInTerminalPanel>(),
+                "No active Git repository",
+            )
+            .autohide(),
+            cx,
+        );
+        return;
+    };
+    let repo_id = repository.read(cx).id;
+    let git_store = project.git_store().clone();
+    let Some(terminal_panel) = workspace.panel::<ToolsPanel>(cx) else {
+        workspace.show_toast(
+            Toast::new(
+                NotificationId::unique::<OpenInTerminalPanel>(),
+                "Tools panel is unavailable",
+            )
+            .autohide(),
+            cx,
+        );
+        return;
+    };
+    let terminal_panel = terminal_panel.read(cx);
+    let existing = terminal_panel.panes().into_iter().find_map(|pane| {
+        let index = pane.read(cx).items().position(|item| {
+            item.downcast::<GitGraph>().is_some_and(|graph| {
+                let graph = graph.read(cx);
+                graph.repo_id == repo_id && graph.log_source == LogSource::All
+            })
+        })?;
+        Some((pane.clone(), index))
+    });
+
+    let pane = if let Some((pane, index)) = existing {
+        pane.update(cx, |pane, cx| {
+            pane.activate_item(index, true, false, window, cx);
+        });
+        pane
+    } else {
+        let Some(pane) = terminal_panel.pane() else {
+            return;
+        };
+        let workspace_handle = workspace.weak_handle();
+        let graph = cx.new(|cx| {
+            GitGraph::new(
+                repo_id,
+                git_store,
+                workspace_handle,
+                Some(LogSource::All),
+                window,
+                cx,
+            )
+        });
+        pane.update(cx, |pane, cx| {
+            pane.add_item(Box::new(graph), true, false, None, window, cx);
+        });
+        pane
+    };
+
+    // Revealing an empty terminal panel would start a shell.
+    workspace.reveal_panel::<ToolsPanel>(window, cx);
+    pane.update(cx, |pane, cx| pane.focus_active_item(window, cx));
 }
 
 /// Resolves a `git::FileHistory` target from a known project path (used by
@@ -5483,6 +5592,109 @@ mod tests {
             editor::init(cx);
             language_model::init(cx);
             crate::init(cx);
+        });
+    }
+
+    #[gpui::test]
+    async fn test_open_graph_in_terminal_panel(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        init_test(cx);
+        cx.update(terminal_view::init);
+        cx.update(|cx| {
+            SettingsStore::update_global(cx, |store, cx| {
+                store.update_user_settings(cx, |settings| {
+                    settings.terminal.get_or_insert_default().show_count_badge = Some(true);
+                });
+            });
+        });
+        let fs = FakeFs::new(cx.executor());
+        fs.insert_tree(Path::new("/project"), json!({ ".git": {} }))
+            .await;
+        let project = Project::test(fs, [Path::new("/project")], cx).await;
+        project
+            .update(cx, |project, cx| project.git_scans_complete(cx))
+            .await;
+        cx.run_until_parked();
+
+        let (multi_workspace, cx) = cx
+            .add_window_view(|window, cx| workspace::MultiWorkspace::test_new(project, window, cx));
+        let workspace = multi_workspace.read_with(&*cx, |multi, _| multi.workspace().clone());
+        let terminal_panel = workspace.update_in(cx, |workspace, window, cx| {
+            let git_panel = crate::git_panel::GitPanel::new_test(workspace, window, cx);
+            workspace.add_panel(git_panel, window, cx);
+            let panel = cx.new(|cx| ToolsPanel::new(workspace, window, cx));
+            workspace.add_panel(panel.clone(), window, cx);
+            panel
+        });
+        cx.run_until_parked();
+
+        let click = |cx: &mut gpui::VisualTestContext, selector| {
+            let bounds = cx
+                .debug_bounds(selector)
+                .expect("status bar button is rendered");
+            cx.simulate_click(bounds.center(), gpui::Modifiers::none());
+            cx.run_until_parked();
+        };
+        click(cx, "ICON-GitGraph");
+
+        let docked_graph = terminal_panel.read_with(&*cx, |panel, cx| {
+            let pane = panel.pane().expect("terminal panel has an active pane");
+            let pane = pane.read(cx);
+            assert_eq!(pane.items_len(), 1);
+            pane.active_item()
+                .and_then(|item| item.downcast::<GitGraph>())
+                .expect("Git Graph is the active terminal panel tab")
+        });
+        workspace.update_in(cx, |workspace, window, cx| {
+            assert!(workspace.bottom_dock().read(cx).is_open());
+            assert_eq!(workspace.items_of_type::<GitGraph>(cx).count(), 0);
+            assert_eq!(terminal_panel.read(cx).icon_label(window, cx), None);
+        });
+        click(cx, "ICON-GitGraph");
+        workspace.read_with(cx, |workspace, cx| {
+            assert!(!workspace.bottom_dock().read(cx).is_open())
+        });
+        click(cx, "ICON-TerminalAlt");
+        let pane = terminal_panel.read_with(cx, |panel, _| panel.pane().expect("active pane"));
+        let shell = pane.read_with(cx, |pane, _| {
+            pane.active_item()
+                .and_then(|item| item.downcast::<terminal_view::TerminalView>())
+                .expect("terminal button shows a shell")
+        });
+        click(cx, "ICON-GitGraph");
+        cx.update(|window, cx| assert!(docked_graph.focus_handle(cx).contains_focused(window, cx)));
+        click(cx, "ICON-TerminalAlt");
+        cx.update(|window, cx| assert!(shell.focus_handle(cx).contains_focused(window, cx)));
+        click(cx, "ICON-TerminalAlt");
+        workspace.update_in(cx, |workspace, window, cx| {
+            assert!(!workspace.bottom_dock().read(cx).is_open());
+            assert!(
+                workspace
+                    .active_pane()
+                    .focus_handle(cx)
+                    .contains_focused(window, cx)
+            );
+        });
+
+        cx.dispatch_action(Open);
+        cx.run_until_parked();
+        workspace.read_with(&*cx, |workspace, cx| {
+            let editor_graph = workspace
+                .active_item_as::<GitGraph>(cx)
+                .expect("Open activates a Git Graph editor tab");
+            assert_ne!(editor_graph, docked_graph);
+        });
+
+        cx.dispatch_action(OpenInTerminalPanel);
+        cx.run_until_parked();
+        workspace.update_in(cx, |workspace, window, cx| {
+            assert!(workspace.bottom_dock().read(cx).is_open());
+            assert!(docked_graph.focus_handle(cx).contains_focused(window, cx));
+            let pane = terminal_panel
+                .read(cx)
+                .pane()
+                .expect("terminal panel has an active pane");
+            assert_eq!(pane.read(cx).items_len(), 2);
         });
     }
 

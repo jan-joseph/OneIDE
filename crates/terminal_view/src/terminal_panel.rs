@@ -48,24 +48,27 @@ actions!(
         /// Toggles the terminal panel.
         Toggle,
         /// Toggles focus on the terminal panel.
-        ToggleFocus
+        ToggleFocus,
+        /// Shows the most recently used terminal in the panel.
+        ShowTerminal
     ]
 );
 
 pub fn init(cx: &mut App) {
     cx.observe_new(
         |workspace: &mut Workspace, _window, _: &mut Context<Workspace>| {
-            workspace.register_action(TerminalPanel::new_terminal);
-            workspace.register_action(TerminalPanel::open_terminal);
+            workspace.register_action(ToolsPanel::show_terminal);
+            workspace.register_action(ToolsPanel::new_terminal);
+            workspace.register_action(ToolsPanel::open_terminal);
             workspace.register_action(|workspace, _: &ToggleFocus, window, cx| {
-                if is_enabled_in_workspace(workspace, cx) {
-                    workspace.toggle_panel_focus::<TerminalPanel>(window, cx);
+                if ToolsPanel::can_toggle(workspace, cx) {
+                    workspace.toggle_panel_focus::<ToolsPanel>(window, cx);
                 }
             });
             workspace.register_action(|workspace, _: &Toggle, window, cx| {
-                if is_enabled_in_workspace(workspace, cx) {
-                    if !workspace.toggle_panel_focus::<TerminalPanel>(window, cx) {
-                        workspace.close_panel::<TerminalPanel>(window, cx);
+                if ToolsPanel::can_toggle(workspace, cx) {
+                    if !workspace.toggle_panel_focus::<ToolsPanel>(window, cx) {
+                        workspace.close_panel::<ToolsPanel>(window, cx);
                     }
                 }
             });
@@ -74,7 +77,7 @@ pub fn init(cx: &mut App) {
     .detach();
 }
 
-pub struct TerminalPanel {
+pub struct ToolsPanel {
     pub(crate) active_pane: Entity<Pane>,
     pub(crate) center: PaneGroup,
     focus_handle: FocusHandle,
@@ -83,13 +86,14 @@ pub struct TerminalPanel {
     pending_serialization: Task<Option<()>>,
     pending_terminals_to_add: usize,
     restoring: bool,
+    show_terminal_after_restore: bool,
     _restoration: Task<()>,
     deferred_tasks: HashMap<TaskId, Task<()>>,
     assistant_enabled: bool,
     active: bool,
 }
 
-impl TerminalPanel {
+impl ToolsPanel {
     pub fn new(workspace: &Workspace, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let project = workspace.project();
         let pane = new_terminal_pane(workspace.weak_handle(), project.clone(), false, window, cx);
@@ -103,6 +107,7 @@ impl TerminalPanel {
             pending_serialization: Task::ready(None),
             pending_terminals_to_add: 0,
             restoring: false,
+            show_terminal_after_restore: false,
             _restoration: Task::ready(()),
             deferred_tasks: HashMap::default(),
             assistant_enabled: false,
@@ -239,7 +244,7 @@ impl TerminalPanel {
         mut cx: AsyncWindowContext,
     ) -> Result<Entity<Self>> {
         let terminal_panel = workspace.update_in(&mut cx, |workspace, window, cx| {
-            cx.new(|cx| TerminalPanel::new(workspace, window, cx))
+            cx.new(|cx| ToolsPanel::new(workspace, window, cx))
         })?;
 
         workspace
@@ -281,16 +286,20 @@ impl TerminalPanel {
         cx: &mut Context<Self>,
     ) -> Option<Task<Result<WeakEntity<Terminal>>>> {
         self.restoring = false;
-        let has_terminals = self
+        let has_items = self
             .center
             .panes()
             .into_iter()
             .any(|pane| pane.read(cx).items_len() > 0);
-        if restored || has_terminals {
+        if restored || has_items {
             self.serialize(cx);
         }
         cx.notify();
-        if self.active && self.has_no_terminals(cx) {
+        let requested = std::mem::take(&mut self.show_terminal_after_restore);
+        if requested && self.active && self.activate_recent_terminal(window, cx) {
+            return None;
+        }
+        if self.active && (self.is_empty(cx) || (requested && self.pending_terminals_to_add == 0)) {
             let working_directory = self
                 .workspace
                 .update(cx, |workspace, cx| default_working_directory(workspace, cx))
@@ -318,7 +327,7 @@ impl TerminalPanel {
             .read_with(cx, |workspace, cx| {
                 workspace
                     .database_id()
-                    .zip(TerminalPanel::serialization_key(workspace))
+                    .zip(ToolsPanel::serialization_key(workspace))
                     .map(|(id, key)| (id, key, KeyValueStore::global(cx)))
             })
             .ok()
@@ -619,6 +628,69 @@ impl TerminalPanel {
                 .ok()
                 .flatten()
         })
+    }
+
+    fn show_terminal(
+        workspace: &mut Workspace,
+        _: &ShowTerminal,
+        window: &mut Window,
+        cx: &mut Context<Workspace>,
+    ) {
+        let Some(panel) = workspace.panel::<Self>(cx) else {
+            return;
+        };
+        workspace.reveal_panel::<Self>(window, cx);
+        panel.update(cx, |panel, cx| {
+            if panel.activate_recent_terminal(window, cx) {
+                return;
+            }
+            if panel.restoring {
+                panel.show_terminal_after_restore = true;
+            } else if panel.pending_terminals_to_add == 0 && is_enabled_in_workspace(workspace, cx)
+            {
+                panel
+                    .add_terminal_shell(
+                        false,
+                        default_working_directory(workspace, cx),
+                        RevealStrategy::Always,
+                        window,
+                        cx,
+                    )
+                    .detach_and_log_err(cx);
+            }
+        });
+    }
+
+    fn activate_recent_terminal(&self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let target = std::iter::once(&self.active_pane)
+            .chain(
+                self.panes()
+                    .into_iter()
+                    .filter(|pane| *pane != &self.active_pane),
+            )
+            .find_map(|pane| {
+                let state = pane.read(cx);
+                let index = state.activation_history().iter().rev().find_map(|entry| {
+                    state.items().position(|item| {
+                        item.item_id() == entry.entity_id
+                            && Self::is_terminal_item(item.as_ref(), cx)
+                    })
+                })?;
+                Some((pane.clone(), index))
+            });
+        if let Some((pane, index)) = target {
+            pane.update(cx, |pane, cx| {
+                pane.activate_item(index, true, true, window, cx)
+            });
+            true
+        } else {
+            false
+        }
+    }
+
+    fn is_terminal_item(item: &dyn workspace::ItemHandle, cx: &App) -> bool {
+        item.act_as::<TerminalView>(cx).is_some()
+            || item.downcast::<FailedToSpawnTerminal>().is_some()
     }
 
     pub fn open_terminal(
@@ -1068,9 +1140,7 @@ impl TerminalPanel {
         }
         let Some(serialization_key) = self
             .workspace
-            .read_with(cx, |workspace, _| {
-                TerminalPanel::serialization_key(workspace)
-            })
+            .read_with(cx, |workspace, _| ToolsPanel::serialization_key(workspace))
             .ok()
             .flatten()
         else {
@@ -1213,8 +1283,12 @@ impl TerminalPanel {
         })
     }
 
-    fn has_no_terminals(&self, cx: &App) -> bool {
-        self.active_pane.read(cx).items_len() == 0 && self.pending_terminals_to_add == 0
+    fn is_empty(&self, cx: &App) -> bool {
+        self.pending_terminals_to_add == 0
+            && self
+                .panes()
+                .into_iter()
+                .all(|pane| pane.read(cx).items_len() == 0)
     }
 
     pub fn assistant_enabled(&self) -> bool {
@@ -1251,6 +1325,13 @@ impl TerminalPanel {
         self.workspace
             .upgrade()
             .is_some_and(|workspace| is_enabled_in_workspace(workspace.read(cx), cx))
+    }
+
+    fn can_toggle(workspace: &Workspace, cx: &App) -> bool {
+        is_enabled_in_workspace(workspace, cx)
+            || workspace
+                .panel::<Self>(cx)
+                .is_some_and(|panel| !panel.read(cx).is_empty(cx))
     }
 
     fn activate_pane_in_direction(
@@ -1324,7 +1405,7 @@ pub fn new_terminal_pane(
     project: Entity<Project>,
     zoomed: bool,
     window: &mut Window,
-    cx: &mut Context<TerminalPanel>,
+    cx: &mut Context<ToolsPanel>,
 ) -> Entity<Pane> {
     let terminal_panel = cx.entity();
     let pane = cx.new(|cx| {
@@ -1385,7 +1466,7 @@ pub fn new_terminal_pane(
         pane
     });
 
-    cx.subscribe_in(&pane, window, TerminalPanel::handle_pane_event)
+    cx.subscribe_in(&pane, window, ToolsPanel::handle_pane_event)
         .detach();
     cx.observe(&pane, |_, _, cx| cx.notify()).detach();
 
@@ -1482,9 +1563,9 @@ impl workspace::Item for FailedToSpawnTerminal {
     }
 }
 
-impl EventEmitter<PanelEvent> for TerminalPanel {}
+impl EventEmitter<PanelEvent> for ToolsPanel {}
 
-impl Render for TerminalPanel {
+impl Render for ToolsPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let registrar = cx
             .try_global::<workspace::PaneSearchBarCallbacks>()
@@ -1681,13 +1762,13 @@ impl Render for TerminalPanel {
     }
 }
 
-impl Focusable for TerminalPanel {
+impl Focusable for ToolsPanel {
     fn focus_handle(&self, _cx: &App) -> FocusHandle {
         self.focus_handle.clone()
     }
 }
 
-impl Panel for TerminalPanel {
+impl Panel for ToolsPanel {
     fn activation_focus_handle(&self, cx: &App) -> FocusHandle {
         self.active_pane.focus_handle(cx)
     }
@@ -1758,10 +1839,13 @@ impl Panel for TerminalPanel {
     fn set_active(&mut self, active: bool, window: &mut Window, cx: &mut Context<Self>) {
         let old_active = self.active;
         self.active = active;
-        if !active || old_active == active || self.restoring || !self.has_no_terminals(cx) {
+        if !active || old_active == active || self.restoring || !self.is_empty(cx) {
             return;
         }
         cx.defer_in(window, |this, window, cx| {
+            if !this.active || !this.is_empty(cx) {
+                return;
+            }
             let Ok(kind) = this
                 .workspace
                 .update(cx, |workspace, cx| default_working_directory(workspace, cx))
@@ -1782,8 +1866,9 @@ impl Panel for TerminalPanel {
             .center
             .panes()
             .into_iter()
-            .map(|pane| pane.read(cx).items_len())
-            .sum::<usize>();
+            .flat_map(|pane| pane.read(cx).items())
+            .filter(|item| Self::is_terminal_item(item.as_ref(), cx))
+            .count();
         if count == 0 {
             None
         } else {
@@ -1792,7 +1877,7 @@ impl Panel for TerminalPanel {
     }
 
     fn persistent_name() -> &'static str {
-        "TerminalPanel"
+        TERMINAL_PANEL_KEY
     }
 
     fn panel_key() -> &'static str {
@@ -1800,9 +1885,7 @@ impl Panel for TerminalPanel {
     }
 
     fn icon(&self, _window: &Window, cx: &App) -> Option<IconName> {
-        if (self.is_enabled(cx) || !self.has_no_terminals(cx))
-            && TerminalSettings::get_global(cx).button
-        {
+        if (self.is_enabled(cx) || !self.is_empty(cx)) && TerminalSettings::get_global(cx).button {
             Some(IconName::TerminalAlt)
         } else {
             None
@@ -1810,11 +1893,18 @@ impl Panel for TerminalPanel {
     }
 
     fn icon_tooltip(&self, _window: &Window, _cx: &App) -> Option<&'static str> {
-        Some("Terminal Panel")
+        Some("Terminal")
+    }
+
+    fn button_matches_active_item(&self, cx: &App) -> bool {
+        self.active_pane
+            .read(cx)
+            .active_item()
+            .is_some_and(|item| Self::is_terminal_item(item.as_ref(), cx))
     }
 
     fn toggle_action(&self) -> Box<dyn gpui::Action> {
-        Box::new(Toggle)
+        Box::new(ShowTerminal)
     }
 
     fn pane(&self) -> Option<Entity<Pane>> {
@@ -1832,7 +1922,7 @@ impl Panel for TerminalPanel {
     }
 }
 
-struct TerminalProvider(Entity<TerminalPanel>);
+struct TerminalProvider(Entity<ToolsPanel>);
 
 impl workspace::TerminalProvider for TerminalProvider {
     fn spawn(
@@ -1933,7 +2023,7 @@ mod tests {
         let terminal_panel = window_handle
             .update(cx, |multi_workspace, window, cx| {
                 multi_workspace.workspace().update(cx, |workspace, cx| {
-                    cx.new(|cx| TerminalPanel::new(workspace, window, cx))
+                    cx.new(|cx| ToolsPanel::new(workspace, window, cx))
                 })
             })
             .unwrap();
@@ -2019,7 +2109,7 @@ mod tests {
         let terminal_panel = window_handle
             .update(cx, |multi_workspace, window, cx| {
                 multi_workspace.workspace().update(cx, |workspace, cx| {
-                    cx.new(|cx| TerminalPanel::new(workspace, window, cx))
+                    cx.new(|cx| ToolsPanel::new(workspace, window, cx))
                 })
             })
             .unwrap();
@@ -2070,7 +2160,7 @@ mod tests {
         let terminal_panel = window_handle
             .update(cx, |multi_workspace, window, cx| {
                 multi_workspace.workspace().update(cx, |workspace, cx| {
-                    cx.new(|cx| TerminalPanel::new(workspace, window, cx))
+                    cx.new(|cx| ToolsPanel::new(workspace, window, cx))
                 })
             })
             .unwrap();
@@ -2101,6 +2191,53 @@ mod tests {
     }
 
     #[gpui::test]
+    async fn test_show_terminal_reuses_pending_shell_and_other_pane(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        init_test(cx);
+        let (handle, panel) = init_workspace_with_panel(cx).await;
+        let workspace = handle
+            .read_with(cx, |multi, _| multi.workspace().clone())
+            .expect("workspace exists");
+        let cx = &mut VisualTestContext::from_window(handle.into(), cx);
+        workspace.update_in(cx, |workspace, window, cx| {
+            ToolsPanel::show_terminal(workspace, &ShowTerminal, window, cx);
+            ToolsPanel::show_terminal(workspace, &ShowTerminal, window, cx);
+            assert_eq!(panel.read(cx).pending_terminals_to_add, 1);
+        });
+        cx.run_until_parked();
+        let original = panel.update_in(cx, |panel, window, cx| {
+            let original = panel.active_pane.clone();
+            assert_eq!(original.read(cx).items_len(), 1);
+            let empty = new_terminal_pane(
+                workspace.downgrade(),
+                workspace.read(cx).project().clone(),
+                false,
+                window,
+                cx,
+            );
+            panel.center.split(&original, &empty, SplitDirection::Right);
+            panel.active_pane = empty.clone();
+            window.focus(&empty.focus_handle(cx), cx);
+            cx.notify();
+            original
+        });
+        cx.run_until_parked();
+        cx.dispatch_action(ShowTerminal);
+        cx.run_until_parked();
+        panel.read_with(cx, |panel, cx| {
+            assert_eq!(panel.active_pane, original);
+            assert_eq!(
+                panel
+                    .panes()
+                    .iter()
+                    .map(|pane| pane.read(cx).items_len())
+                    .sum::<usize>(),
+                1
+            );
+        });
+    }
+
+    #[gpui::test]
     async fn test_pending_terminal_count_tracks_spawn_lifecycle(cx: &mut TestAppContext) {
         cx.executor().allow_parking();
         init_test(cx);
@@ -2113,7 +2250,7 @@ mod tests {
         let terminal_panel = window_handle
             .update(cx, |multi_workspace, window, cx| {
                 multi_workspace.workspace().update(cx, |workspace, cx| {
-                    cx.new(|cx| TerminalPanel::new(workspace, window, cx))
+                    cx.new(|cx| ToolsPanel::new(workspace, window, cx))
                 })
             })
             .unwrap();
@@ -2127,7 +2264,7 @@ mod tests {
                         terminal_panel.pending_terminals_to_add, 1,
                         "pending count should be incremented synchronously to avoid double default terminal spawns"
                     );
-                    assert!(!terminal_panel.has_no_terminals(cx));
+                    assert!(!terminal_panel.is_empty(cx));
                     task
                 })
             })
@@ -2154,7 +2291,7 @@ mod tests {
         let terminal_panel = window_handle
             .update(cx, |multi_workspace, window, cx| {
                 multi_workspace.workspace().update(cx, |workspace, cx| {
-                    cx.new(|cx| TerminalPanel::new(workspace, window, cx))
+                    cx.new(|cx| ToolsPanel::new(workspace, window, cx))
                 })
             })
             .unwrap();
@@ -2195,7 +2332,7 @@ mod tests {
 
         let serialization_key = window_handle
             .update(cx, |multi_workspace, _, cx| {
-                TerminalPanel::serialization_key(multi_workspace.workspace().read(cx)).unwrap()
+                ToolsPanel::serialization_key(multi_workspace.workspace().read(cx)).unwrap()
             })
             .unwrap();
 
@@ -2203,7 +2340,7 @@ mod tests {
             .update(cx, |multi_workspace, window, cx| {
                 let workspace = multi_workspace.workspace().downgrade();
                 window.spawn(cx, async move |cx| {
-                    TerminalPanel::load(workspace, cx.clone()).await
+                    ToolsPanel::load(workspace, cx.clone()).await
                 })
             })
             .unwrap()
@@ -2238,14 +2375,14 @@ mod tests {
 
         let serialization_key = window_handle
             .update(cx, |multi_workspace, _, cx| {
-                TerminalPanel::serialization_key(multi_workspace.workspace().read(cx)).unwrap()
+                ToolsPanel::serialization_key(multi_workspace.workspace().read(cx)).unwrap()
             })
             .unwrap();
 
         let terminal_panel = window_handle
             .update(cx, |multi_workspace, window, cx| {
                 multi_workspace.workspace().update(cx, |workspace, cx| {
-                    cx.new(|cx| TerminalPanel::new(workspace, window, cx))
+                    cx.new(|cx| ToolsPanel::new(workspace, window, cx))
                 })
             })
             .unwrap();
@@ -2303,6 +2440,56 @@ mod tests {
     }
 
     #[gpui::test]
+    async fn test_empty_unsplit_panel_restore_waits_for_activation(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        init_test(cx);
+        let (window_handle, panel) = init_workspace_with_panel(cx).await;
+        let restored_items = window_handle
+            .update(cx, |multi_workspace, window, cx| {
+                let workspace = multi_workspace.workspace();
+                let serialized = panel.update(cx, |panel, cx| {
+                    serialize_pane_group(&panel.center, &panel.active_pane, cx)
+                });
+                deserialize_terminal_panel(
+                    workspace.downgrade(),
+                    workspace.read(cx).project().clone(),
+                    WorkspaceId::default(),
+                    SerializedTerminalPanel {
+                        items: SerializedItems::WithSplits(serialized),
+                        active_item_id: None,
+                    },
+                    panel.downgrade(),
+                    window,
+                    cx,
+                )
+            })
+            .expect("workspace window exists")
+            .await
+            .expect("empty terminal panel restores");
+        assert_eq!(restored_items, 0);
+        panel.read_with(cx, |panel, cx| assert!(panel.is_empty(cx)));
+
+        window_handle
+            .update(cx, |multi_workspace, window, cx| {
+                multi_workspace.workspace().update(cx, |workspace, cx| {
+                    workspace.open_panel::<ToolsPanel>(window, cx);
+                });
+            })
+            .expect("workspace window exists");
+        cx.run_until_parked();
+        panel.read_with(cx, |panel, cx| {
+            assert_eq!(
+                panel
+                    .active_pane
+                    .read(cx)
+                    .items_of_type::<TerminalView>()
+                    .count(),
+                1
+            );
+        });
+    }
+
+    #[gpui::test]
     async fn test_legacy_serialized_restore_keeps_interim_terminal_active(cx: &mut TestAppContext) {
         cx.executor().allow_parking();
         init_test(cx);
@@ -2315,7 +2502,7 @@ mod tests {
         let terminal_panel = window_handle
             .update(cx, |multi_workspace, window, cx| {
                 multi_workspace.workspace().update(cx, |workspace, cx| {
-                    cx.new(|cx| TerminalPanel::new(workspace, window, cx))
+                    cx.new(|cx| ToolsPanel::new(workspace, window, cx))
                 })
             })
             .unwrap();
@@ -2388,7 +2575,7 @@ mod tests {
         let terminal_panel = window_handle
             .update(cx, |multi_workspace, window, cx| {
                 multi_workspace.workspace().update(cx, |workspace, cx| {
-                    cx.new(|cx| TerminalPanel::new(workspace, window, cx))
+                    cx.new(|cx| ToolsPanel::new(workspace, window, cx))
                 })
             })
             .unwrap();
@@ -2474,7 +2661,7 @@ mod tests {
         let terminal_panel = window_handle
             .update(cx, |multi_workspace, window, cx| {
                 multi_workspace.workspace().update(cx, |workspace, cx| {
-                    cx.new(|cx| TerminalPanel::new(workspace, window, cx))
+                    cx.new(|cx| ToolsPanel::new(workspace, window, cx))
                 })
             })
             .unwrap();
@@ -2522,7 +2709,7 @@ mod tests {
     ) {
         workspace
             .update_in(cx, |workspace, window, cx| {
-                TerminalPanel::add_center_terminal(workspace, window, cx, |_, cx| {
+                ToolsPanel::add_center_terminal(workspace, window, cx, |_, cx| {
                     let terminal = cx.new(|cx| {
                         terminal::TerminalBuilder::new_display_only(
                             terminal::terminal_settings::CursorShape::default(),
@@ -2796,7 +2983,7 @@ mod tests {
             .await
             .expect("Failed to spawn a panel terminal");
         workspace.update_in(cx, |workspace, window, cx| {
-            workspace.open_panel::<TerminalPanel>(window, cx);
+            workspace.open_panel::<ToolsPanel>(window, cx);
         });
         cx.run_until_parked();
 
@@ -2822,7 +3009,7 @@ mod tests {
                 let workspace = workspace.downgrade();
                 let terminal_panel = terminal_panel.downgrade();
                 window.spawn(cx, async move |cx| {
-                    TerminalPanel::restore_serialized_state(workspace, terminal_panel, cx).await
+                    ToolsPanel::restore_serialized_state(workspace, terminal_panel, cx).await
                 })
             })
             .expect("Failed to restore serialized state")
@@ -2899,7 +3086,7 @@ mod tests {
 
     async fn init_workspace_with_panel(
         cx: &mut TestAppContext,
-    ) -> (gpui::WindowHandle<MultiWorkspace>, Entity<TerminalPanel>) {
+    ) -> (gpui::WindowHandle<MultiWorkspace>, Entity<ToolsPanel>) {
         let fs = FakeFs::new(cx.executor());
         let project = Project::test(fs, [], cx).await;
         let window_handle =
@@ -2908,7 +3095,7 @@ mod tests {
         let terminal_panel = window_handle
             .update(cx, |multi_workspace, window, cx| {
                 multi_workspace.workspace().update(cx, |workspace, cx| {
-                    let panel = cx.new(|cx| TerminalPanel::new(workspace, window, cx));
+                    let panel = cx.new(|cx| ToolsPanel::new(workspace, window, cx));
                     workspace.add_panel(panel.clone(), window, cx);
                     panel
                 })
@@ -3040,7 +3227,7 @@ mod tests {
         window_handle
             .update(cx, |multi_workspace, window, cx| {
                 multi_workspace.workspace().update(cx, |workspace, cx| {
-                    TerminalPanel::new_terminal(
+                    ToolsPanel::new_terminal(
                         workspace,
                         &workspace::NewTerminal::default(),
                         window,
@@ -3088,7 +3275,7 @@ mod tests {
         window_handle
             .update(cx, |multi_workspace, window, cx| {
                 multi_workspace.workspace().update(cx, |workspace, cx| {
-                    TerminalPanel::add_center_terminal(workspace, window, cx, |project, cx| {
+                    ToolsPanel::add_center_terminal(workspace, window, cx, |project, cx| {
                         project.create_terminal_shell(None, cx)
                     })
                 })
@@ -3133,7 +3320,7 @@ mod tests {
         window_handle
             .update(cx, |multi_workspace, window, cx| {
                 multi_workspace.workspace().update(cx, |workspace, cx| {
-                    TerminalPanel::new_terminal(
+                    ToolsPanel::new_terminal(
                         workspace,
                         &workspace::NewTerminal::default(),
                         window,
@@ -3210,7 +3397,7 @@ mod tests {
         window_handle
             .update(cx, |multi_workspace, window, cx| {
                 multi_workspace.workspace().update(cx, |workspace, cx| {
-                    TerminalPanel::new_terminal(
+                    ToolsPanel::new_terminal(
                         workspace,
                         &workspace::NewTerminal::default(),
                         window,
@@ -3257,7 +3444,7 @@ mod tests {
         window_handle
             .update(cx, |multi_workspace, window, cx| {
                 multi_workspace.workspace().update(cx, |workspace, cx| {
-                    TerminalPanel::add_center_terminal(workspace, window, cx, |project, cx| {
+                    ToolsPanel::add_center_terminal(workspace, window, cx, |project, cx| {
                         project.create_terminal_shell(None, cx)
                     })
                 })
@@ -3300,7 +3487,7 @@ mod tests {
         window_handle
             .update(cx, |multi_workspace, window, cx| {
                 multi_workspace.workspace().update(cx, |workspace, cx| {
-                    TerminalPanel::new_terminal(
+                    ToolsPanel::new_terminal(
                         workspace,
                         &workspace::NewTerminal { local: true },
                         window,
@@ -3347,7 +3534,7 @@ mod tests {
         window_handle
             .update(cx, |multi_workspace, window, cx| {
                 multi_workspace.workspace().update(cx, |workspace, cx| {
-                    TerminalPanel::add_center_terminal(workspace, window, cx, |project, cx| {
+                    ToolsPanel::add_center_terminal(workspace, window, cx, |project, cx| {
                         project.create_terminal_shell(None, cx)
                     })
                 })
@@ -3391,7 +3578,7 @@ mod tests {
         window_handle
             .update(cx, |multi_workspace, window, cx| {
                 multi_workspace.workspace().update(cx, |workspace, cx| {
-                    TerminalPanel::new_terminal(
+                    ToolsPanel::new_terminal(
                         workspace,
                         &workspace::NewTerminal::default(),
                         window,

@@ -10379,6 +10379,26 @@ impl Panel for GitPanel {
         Some("Git Panel")
     }
 
+    fn companion_button(
+        &self,
+        window: &Window,
+        cx: &App,
+    ) -> Option<workspace::dock::PanelButtonAction> {
+        let selected = self.workspace.upgrade().is_some_and(|workspace| {
+            crate::git_graph::terminal_graph_is_visible(workspace.read(cx), window, cx)
+        });
+        Some(workspace::dock::PanelButtonAction {
+            selected,
+            icon: ui::IconName::GitGraph,
+            tooltip: if selected {
+                "Hide Git Graph"
+            } else {
+                "Open Git Graph in Tools Panel"
+            },
+            action: Box::new(crate::git_graph::ToggleInTerminalPanel),
+        })
+    }
+
     fn icon_label(&self, _: &Window, cx: &App) -> Option<String> {
         if !GitPanelSettings::get_global(cx).show_count_badge {
             return None;

@@ -28,7 +28,7 @@ use project::{
 use rope::Point;
 use settings::Settings;
 use terminal::terminal_settings::TerminalSettings;
-use terminal_view::{TerminalView, terminal_panel::TerminalPanel};
+use terminal_view::{TerminalView, terminal_panel::ToolsPanel};
 use text::{Anchor, ToOffset as _, ToPoint as _};
 use ui::IconName;
 use ui::prelude::*;
@@ -73,7 +73,7 @@ impl AgentContextSource {
                     .map(|text| AgentContextSelection::Terminal(vec![text]))
             }
             Self::TerminalPanel => {
-                let panel = workspace.panel::<TerminalPanel>(cx)?;
+                let panel = workspace.panel::<ToolsPanel>(cx)?;
                 let selections = panel.read(cx).terminal_selections(cx);
                 (!selections.is_empty()).then_some(AgentContextSelection::Terminal(selections))
             }
@@ -99,7 +99,7 @@ impl AgentContextSource {
             }
         }
 
-        if let Some(panel) = workspace.panel::<TerminalPanel>(cx)
+        if let Some(panel) = workspace.panel::<ToolsPanel>(cx)
             && panel.focus_handle(cx).contains_focused(window, cx)
         {
             return Some(Self::TerminalPanel);
@@ -132,7 +132,7 @@ impl AgentContextSource {
 }
 
 fn terminal_panel_dock_is_open(workspace: &Workspace, cx: &App) -> bool {
-    if workspace.panel::<TerminalPanel>(cx).is_none() {
+    if workspace.panel::<ToolsPanel>(cx).is_none() {
         return false;
     }
     let position = TerminalSettings::get_global(cx).dock.into();

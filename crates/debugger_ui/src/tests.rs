@@ -7,7 +7,7 @@ use gpui::{Entity, TestAppContext, WindowHandle};
 use project::{Project, debugger::session::Session};
 use settings::SettingsStore;
 use task::SharedTaskContext;
-use terminal_view::terminal_panel::TerminalPanel;
+use terminal_view::terminal_panel::ToolsPanel;
 use workspace::MultiWorkspace;
 
 use crate::{debugger_panel::DebugPanel, session::DebugSession};
@@ -74,7 +74,7 @@ pub async fn init_test_workspace(
         .update(cx, |multi, window, cx| {
             let weak_workspace = multi.workspace().downgrade();
             cx.spawn_in(window, async move |_, cx| {
-                TerminalPanel::load(weak_workspace, cx.clone()).await
+                ToolsPanel::load(weak_workspace, cx.clone()).await
             })
         })
         .unwrap()

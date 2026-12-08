@@ -411,7 +411,7 @@ impl Render for TitleBar {
                 .when(is_signing_in, |this| {
                     this.child(
                         Label::new("Signing in…")
-                            .size(LabelSize::Small)
+                            .size(LabelSize::Large)
                             .color(Color::Muted)
                             .with_animation(
                                 "signing-in",
@@ -703,7 +703,7 @@ impl TitleBar {
                                     ))
                                     .into_any_element(),
                                 )
-                                .child(Label::new(host).size(LabelSize::Small).truncate()),
+                                .child(Label::new(host).size(LabelSize::Large).truncate()),
                         ),
                     move |_window, cx| {
                         Tooltip::with_meta(
@@ -728,7 +728,7 @@ impl TitleBar {
 
         let button = Button::new("restricted_mode_trigger", "Restricted Mode")
             .style(ButtonStyle::Tinted(TintColor::Warning))
-            .label_size(LabelSize::Small)
+            .label_size(LabelSize::Large)
             .color(Color::Warning)
             .start_icon(
                 Icon::new(IconName::Warning)
@@ -771,7 +771,7 @@ impl TitleBar {
                 Button::new("disconnected", "Disconnected")
                     .disabled(true)
                     .color(Color::Disabled)
-                    .label_size(LabelSize::Small)
+                    .label_size(LabelSize::Large)
                     .into_any_element(),
             );
         }
@@ -787,7 +787,7 @@ impl TitleBar {
         Some(
             Button::new("project_owner_trigger", host_user.username.clone())
                 .color(Color::Player(participant_index.0))
-                .label_size(LabelSize::Small)
+                .label_size(LabelSize::Large)
                 .tab_index(0isize)
                 .tooltip(move |_, cx| {
                     let tooltip_title = format!(
@@ -873,7 +873,7 @@ impl TitleBar {
             })
             .trigger_with_tooltip(
                 Button::new("project_name_trigger", display_name)
-                    .label_size(LabelSize::Small)
+                    .label_size(LabelSize::Large)
                     .tab_index(0isize)
                     .when(self.worktree_count(cx) > 1, |this| {
                         this.end_icon(
@@ -925,7 +925,7 @@ impl TitleBar {
             })
             .trigger_with_tooltip(
                 Button::new("project_name_trigger", display_name)
-                    .label_size(LabelSize::Small)
+                    .label_size(LabelSize::Large)
                     .tab_index(0isize)
                     .when(self.worktree_count(cx) > 1, |this| {
                         this.end_icon(
@@ -1028,7 +1028,7 @@ impl TitleBar {
                 .trigger_with_tooltip(
                     Button::new("worktree_picker_trigger", display_label)
                         .selected_style(ButtonStyle::Tinted(TintColor::Accent))
-                        .label_size(LabelSize::Small)
+                        .label_size(LabelSize::Large)
                         .color(Color::Muted)
                         .tab_index(0isize)
                         .loading(is_creating)
@@ -1061,7 +1061,7 @@ impl TitleBar {
                 let trigger = if is_detached_head {
                     Button::new("project_branch_trigger", "Create Branch")
                         .selected_style(ButtonStyle::Tinted(TintColor::Accent))
-                        .label_size(LabelSize::Small)
+                        .label_size(LabelSize::Large)
                         .tab_index(0isize)
                         .start_icon(
                             Icon::new(IconName::GitBranchPlus)
@@ -1071,7 +1071,7 @@ impl TitleBar {
                 } else {
                     Button::new("project_branch_trigger", branch_name)
                         .selected_style(ButtonStyle::Tinted(TintColor::Accent))
-                        .label_size(LabelSize::Small)
+                        .label_size(LabelSize::Large)
                         .color(Color::Muted)
                         .tab_index(0isize)
                         .start_icon(
@@ -1120,7 +1120,7 @@ impl TitleBar {
                 .when(show_separator, |this| {
                     this.child(
                         Label::new("/")
-                            .size(LabelSize::Small)
+                            .size(LabelSize::Large)
                             .color(Color::Muted)
                             .alpha(0.25),
                     )
@@ -1195,7 +1195,7 @@ impl TitleBar {
 
                 Some(
                     Button::new("connection-status", label)
-                        .label_size(LabelSize::Small)
+                        .label_size(LabelSize::Large)
                         .on_click(|_, window, cx| {
                             if let Some(auto_updater) = auto_update::AutoUpdater::get(cx)
                                 && auto_updater.read(cx).status().is_updated()
@@ -1216,7 +1216,7 @@ impl TitleBar {
         let client = self.client.clone();
         let workspace = self.workspace.clone();
         Button::new("sign_in", "Sign In")
-            .label_size(LabelSize::Small)
+            .label_size(LabelSize::Large)
             .tab_index(0isize)
             .on_click(move |_, window, cx| {
                 let client = client.clone();
@@ -1282,7 +1282,7 @@ impl TitleBar {
                     h_flex()
                         .when_some(business_organization, |this, organization| {
                             this.gap_2()
-                                .child(Label::new(&organization.name).size(LabelSize::Small))
+                                .child(Label::new(&organization.name).size(LabelSize::Large))
                         })
                         .children(avatar),
                 )

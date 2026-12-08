@@ -31,7 +31,7 @@ use std::{
         atomic::{AtomicBool, AtomicUsize, Ordering},
     },
 };
-use terminal_view::terminal_panel::TerminalPanel;
+use terminal_view::terminal_panel::ToolsPanel;
 use tests::{active_debug_session_panel, init_test, init_test_workspace};
 use util::{path, rel_path::rel_path};
 use workspace::item::SaveOptions;
@@ -589,7 +589,7 @@ async fn test_handle_error_run_in_terminal_reverse_request(
 
     workspace
         .update(cx, |workspace, _window, cx| {
-            let terminal_panel = workspace.panel::<TerminalPanel>(cx).unwrap();
+            let terminal_panel = workspace.panel::<ToolsPanel>(cx).unwrap();
 
             assert_eq!(
                 0,
