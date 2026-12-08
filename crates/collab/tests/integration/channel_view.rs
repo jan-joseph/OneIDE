@@ -1,18 +1,14 @@
 use anyhow::Result;
-use call::ActiveCall;
 use channel::{Channel, ChannelBuffer, ChannelBufferEvent, ChannelStore};
 use client::{
     ChannelId, Collaborator, ParticipantIndex,
     proto::{self, PeerId},
 };
 use collections::HashMap;
-use editor::{
-    CollaborationHub, DisplayPoint, Editor, EditorEvent, SelectionEffects,
-    display_map::ToDisplayPoint, scroll::Autoscroll,
-};
+use editor::{CollaborationHub, Editor, EditorEvent};
 use gpui::{
-    App, ClipboardItem, Context, Entity, EventEmitter, Focusable, Pixels, Point, Render,
-    Subscription, Task, VisualContext as _, WeakEntity, Window, actions,
+    App, Context, Entity, EventEmitter, Focusable, Pixels, Point, Render, Subscription, Task,
+    VisualContext as _, WeakEntity, Window,
 };
 use project::Project;
 use rpc::proto::ChannelVisibility;
@@ -22,21 +18,13 @@ use std::{
 };
 use ui::prelude::*;
 use util::ResultExt;
+use workspace::item::Dedup;
 use workspace::{CollaboratorId, item::TabContentParams};
 use workspace::{
-    ItemNavHistory, Pane, SaveIntent, Toast, ViewId, Workspace, WorkspaceId,
+    ItemNavHistory, Pane, SaveIntent, ViewId, Workspace, WorkspaceId,
     item::{FollowableItem, Item, ItemEvent},
     searchable::SearchableItemHandle,
 };
-use workspace::{item::Dedup, notifications::NotificationId};
-
-actions!(
-    collab,
-    [
-        /// Copies a link to the current position in the channel buffer.
-        CopyLink
-    ]
-);
 
 pub fn init(cx: &mut App) {
     workspace::FollowableViewRegistry::register::<ChannelView>(cx)
@@ -50,37 +38,20 @@ pub struct ChannelView {
     channel_buffer: Entity<ChannelBuffer>,
     remote_id: Option<ViewId>,
     _editor_event_subscription: Subscription,
-    _reparse_subscription: Option<Subscription>,
 }
 
 impl ChannelView {
     pub fn open(
         channel_id: ChannelId,
-        link_position: Option<String>,
         workspace: Entity<Workspace>,
         window: &mut Window,
         cx: &mut App,
     ) -> Task<Result<Entity<Self>>> {
         let pane = workspace.read(cx).active_pane().clone();
-        let channel_view = Self::open_in_pane(
-            channel_id,
-            link_position,
-            pane.clone(),
-            workspace,
-            window,
-            cx,
-        );
+        let channel_view = Self::open_in_pane(channel_id, pane.clone(), workspace, window, cx);
         window.spawn(cx, async move |cx| {
             let channel_view = channel_view.await?;
             pane.update_in(cx, |pane, window, cx| {
-                telemetry::event!(
-                    "Channel Notes Opened",
-                    channel_id,
-                    room_id = ActiveCall::global(cx)
-                        .read(cx)
-                        .room()
-                        .map(|r| r.read(cx).id())
-                );
                 pane.add_item(Box::new(channel_view.clone()), true, true, None, window, cx);
             })?;
             anyhow::Ok(channel_view)
@@ -89,7 +60,6 @@ impl ChannelView {
 
     pub fn open_in_pane(
         channel_id: ChannelId,
-        link_position: Option<String>,
         pane: Entity<Pane>,
         workspace: Entity<Workspace>,
         window: &mut Window,
@@ -110,11 +80,6 @@ impl ChannelView {
                 if let Some(existing_view) = existing_view.clone()
                     && existing_view.read(cx).channel_buffer == channel_view.read(cx).channel_buffer
                 {
-                    if let Some(link_position) = link_position {
-                        existing_view.update(cx, |channel_view, cx| {
-                            channel_view.focus_position_from_link(link_position, true, window, cx)
-                        });
-                    }
                     return existing_view;
                 }
 
@@ -133,12 +98,6 @@ impl ChannelView {
                         window,
                         cx,
                     );
-                }
-
-                if let Some(link_position) = link_position {
-                    channel_view.update(cx, |channel_view, cx| {
-                        channel_view.focus_position_from_link(link_position, true, window, cx)
-                    });
                 }
 
                 channel_view
@@ -199,23 +158,11 @@ impl ChannelView {
         cx: &mut Context<Self>,
     ) -> Self {
         let buffer = channel_buffer.read(cx).buffer();
-        let this = cx.entity().downgrade();
         let editor = cx.new(|cx| {
             let mut editor = Editor::for_buffer(buffer, None, window, cx);
             editor.set_collaboration_hub(Box::new(ChannelBufferCollaborationHub(
                 channel_buffer.clone(),
             )));
-            editor.set_custom_context_menu(move |_, position, window, cx| {
-                let this = this.clone();
-                Some(ui::ContextMenu::build(window, cx, move |menu, _, _| {
-                    menu.entry("Copy Link to Section", None, move |window, cx| {
-                        this.update(cx, |this, cx| {
-                            this.copy_link_for_position(position, window, cx)
-                        })
-                        .ok();
-                    })
-                }))
-            });
             editor.set_show_bookmarks(false, cx);
             editor.set_show_breakpoints(false, cx);
             editor.set_show_runnables(false, cx);
@@ -235,110 +182,7 @@ impl ChannelView {
             channel_buffer,
             remote_id: None,
             _editor_event_subscription,
-            _reparse_subscription: None,
         }
-    }
-
-    fn focus_position_from_link(
-        &mut self,
-        position: String,
-        first_attempt: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let position = Channel::slug(&position).to_lowercase();
-        let snapshot = self
-            .editor
-            .update(cx, |editor, cx| editor.snapshot(window, cx));
-
-        if let Some(outline) = snapshot.buffer_snapshot().outline(None)
-            && let Some(item) = outline
-                .items
-                .iter()
-                .find(|item| &Channel::slug(&item.text).to_lowercase() == &position)
-        {
-            self.editor.update(cx, |editor, cx| {
-                editor.change_selections(
-                    SelectionEffects::scroll(Autoscroll::focused()),
-                    window,
-                    cx,
-                    |s| s.replace_cursors_with(|map| vec![item.range.start.to_display_point(map)]),
-                )
-            });
-            return;
-        }
-
-        if !first_attempt {
-            return;
-        }
-        self._reparse_subscription = Some(cx.subscribe_in(
-            &self.editor,
-            window,
-            move |this, _, e: &EditorEvent, window, cx| {
-                match e {
-                    EditorEvent::Reparsed(_) => {
-                        this.focus_position_from_link(position.clone(), false, window, cx);
-                        this._reparse_subscription.take();
-                    }
-                    EditorEvent::Edited { .. } | EditorEvent::SelectionsChanged { local: true } => {
-                        this._reparse_subscription.take();
-                    }
-                    _ => {}
-                };
-            },
-        ));
-    }
-
-    fn copy_link(&mut self, _: &CopyLink, window: &mut Window, cx: &mut Context<Self>) {
-        let position = self.editor.update(cx, |editor, cx| {
-            editor
-                .selections
-                .newest_display(&editor.display_snapshot(cx))
-                .start
-        });
-        self.copy_link_for_position(position, window, cx)
-    }
-
-    fn copy_link_for_position(
-        &self,
-        position: DisplayPoint,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let snapshot = self
-            .editor
-            .update(cx, |editor, cx| editor.snapshot(window, cx));
-
-        let mut closest_heading = None;
-
-        if let Some(outline) = snapshot.buffer_snapshot().outline(None) {
-            for item in outline.items {
-                if item.range.start.to_display_point(&snapshot) > position {
-                    break;
-                }
-                closest_heading = Some(item);
-            }
-        }
-
-        let Some(channel) = self.channel(cx) else {
-            return;
-        };
-
-        let link = channel.notes_link(closest_heading.map(|heading| heading.text.to_string()), cx);
-        cx.write_to_clipboard(ClipboardItem::new_string(link));
-        self.workspace
-            .update(cx, |workspace, cx| {
-                struct CopyLinkForPositionToast;
-
-                workspace.show_toast(
-                    Toast::new(
-                        NotificationId::unique::<CopyLinkForPositionToast>(),
-                        "Link copied to clipboard",
-                    ),
-                    cx,
-                );
-            })
-            .ok();
     }
 
     pub fn channel(&self, cx: &App) -> Option<Arc<Channel>> {
@@ -422,11 +266,8 @@ impl ChannelView {
 impl EventEmitter<EditorEvent> for ChannelView {}
 
 impl Render for ChannelView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .size_full()
-            .on_action(cx.listener(Self::copy_link))
-            .child(self.editor.clone())
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().size_full().child(self.editor.clone())
     }
 }
 

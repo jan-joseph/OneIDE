@@ -14,7 +14,6 @@ use gpui::{
 use postage::watch;
 use project::Project;
 use room::Event;
-use settings::Settings;
 use std::sync::Arc;
 use workspace::{
     ActiveCallEvent, AnyActiveCall, GlobalAnyActiveCall, MultiWorkspace, MultiWorkspaceEvent, Pane,
@@ -23,8 +22,6 @@ use workspace::{
 
 pub use livekit_client::{RemoteVideoTrack, RemoteVideoTrackView, RemoteVideoTrackViewEvent};
 pub use room::Room;
-
-use crate::call_settings::CallSettings;
 
 pub fn init(client: Arc<Client>, user_store: Entity<UserStore>, cx: &mut App) {
     let active_call = cx.new(|cx| ActiveCall::new(client, user_store, cx));
@@ -149,19 +146,8 @@ impl AnyActiveCall for ActiveCallEntity {
         })
     }
 
-    fn local_participant_is_guest(&self, cx: &App) -> bool {
-        self.0
-            .read(cx)
-            .room()
-            .map_or(false, |room| room.read(cx).local_participant_is_guest())
-    }
-
     fn client(&self, cx: &App) -> Arc<Client> {
         self.0.read(cx).client()
-    }
-
-    fn share_on_join(&self, cx: &App) -> bool {
-        CallSettings::get_global(cx).share_on_join
     }
 
     fn join_channel(&self, channel_id: ChannelId, cx: &mut App) -> Task<Result<bool>> {
@@ -187,11 +173,6 @@ impl AnyActiveCall for ActiveCallEntity {
     fn most_active_project(&self, cx: &App) -> Option<(u64, u64)> {
         let room = self.0.read(cx).room()?;
         room.read(cx).most_active_project(cx)
-    }
-
-    fn share_project(&self, project: Entity<Project>, cx: &mut App) -> Task<Result<u64>> {
-        self.0
-            .update(cx, |this, cx| this.share_project(project, cx))
     }
 
     fn join_project(

@@ -1,3 +1,4 @@
+use crate::channel_view::ChannelView;
 use anyhow::anyhow;
 use call::ActiveCall;
 use channel::{ChannelBuffer, ChannelStore};
@@ -14,7 +15,6 @@ use collab::{
     executor::Executor,
     rpc::{CLEANUP_TIMEOUT, Principal, RECONNECT_TIMEOUT, Server, ZedVersion},
 };
-use collab_ui::channel_view::ChannelView;
 use collections::{HashMap, HashSet};
 
 use fs::FakeFs;
@@ -361,7 +361,8 @@ impl TestServer {
             call::init(client.clone(), user_store.clone(), cx);
             channel::init(&client, user_store.clone(), cx);
             notifications::init(client.clone(), user_store, cx);
-            collab_ui::init(&app_state, cx);
+            crate::channel_view::init(cx);
+            title_bar::init(cx);
             file_finder::init(cx);
             menu::init();
             cx.bind_keys(settings::KeymapFile::load_asset_cached(os_keymap, cx).unwrap());
@@ -449,7 +450,6 @@ impl TestServer {
     ) -> ChannelId {
         let (admin_client, admin_cx) = admin;
 
-        // Subscribe to channels (simulates opening the collab panel)
         admin_client.initialize_channel_store(admin_cx);
         admin_cx.executor().run_until_parked();
 
@@ -462,7 +462,6 @@ impl TestServer {
             .unwrap();
 
         for (member_client, member_cx) in members {
-            // Subscribe member to channels (simulates opening the collab panel)
             member_client.initialize_channel_store(member_cx);
             member_cx.executor().run_until_parked();
 
@@ -682,7 +681,6 @@ impl TestClient {
             .await;
     }
 
-    /// Subscribe to channels. In production this happens when the user opens the collab panel.
     pub fn initialize_channel_store(&self, cx: &mut TestAppContext) {
         self.channel_store
             .update(cx, |channel_store, _| channel_store.initialize());
@@ -849,7 +847,7 @@ impl TestClient {
         channel_id: ChannelId,
         cx: &'a mut TestAppContext,
     ) -> (Entity<Workspace>, &'a mut VisualTestContext) {
-        cx.update(|cx| workspace::join_channel(channel_id, self.app_state.clone(), None, None, cx))
+        cx.update(|cx| workspace::join_channel(channel_id, self.app_state.clone(), None, cx))
             .await
             .unwrap();
         cx.run_until_parked();
@@ -970,7 +968,7 @@ pub fn open_channel_notes(
         .read_with(cx, |mw, _| mw.workspace().clone())
         .unwrap();
 
-    cx.update(|window, cx| ChannelView::open(channel_id, None, entity.clone(), window, cx))
+    cx.update(|window, cx| ChannelView::open(channel_id, entity.clone(), window, cx))
 }
 
 impl Drop for TestClient {

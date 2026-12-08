@@ -7,8 +7,7 @@ use client::{ChannelId, Client, ClientSettings, LegacyUserId, Subscription, User
 use collections::{HashMap, HashSet};
 use futures::{Future, FutureExt, StreamExt, channel::mpsc, future::Shared};
 use gpui::{
-    App, AppContext as _, AsyncApp, Context, Entity, EventEmitter, Global, SharedString, Task,
-    WeakEntity,
+    App, AppContext as _, AsyncApp, Context, Entity, Global, SharedString, Task, WeakEntity,
 };
 use language::Capability;
 use postage::{sink::Sink, watch};
@@ -135,13 +134,6 @@ pub struct MembershipSortKey<'a> {
     kind_order: u8,
     username_order: &'a str,
 }
-
-pub enum ChannelEvent {
-    ChannelCreated(ChannelId),
-    ChannelRenamed(ChannelId),
-}
-
-impl EventEmitter<ChannelEvent> for ChannelStore {}
 
 enum OpenEntityHandle<E: 'static> {
     Open(WeakEntity<E>),
@@ -544,12 +536,6 @@ impl ChannelStore {
                     cx,
                 );
                 assert!(task.is_none());
-
-                // This event is emitted because the collab panel wants to clear the pending edit state
-                // before this frame is rendered. But we can't guarantee that the collab panel's future
-                // will resolve before this flush_effects finishes. Synchronously emitting this event
-                // ensures that the collab panel will observe this creation before the frame completes
-                cx.emit(ChannelEvent::ChannelCreated(channel_id));
             })?;
 
             Ok(channel_id)
@@ -731,12 +717,6 @@ impl ChannelStore {
                     cx,
                 );
                 assert!(task.is_none());
-
-                // This event is emitted because the collab panel wants to clear the pending edit state
-                // before this frame is rendered. But we can't guarantee that the collab panel's future
-                // will resolve before this flush_effects finishes. Synchronously emitting this event
-                // ensures that the collab panel will observe this creation before the frame complete
-                cx.emit(ChannelEvent::ChannelRenamed(channel_id))
             })?;
             Ok(())
         })

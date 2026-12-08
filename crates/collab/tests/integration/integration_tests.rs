@@ -7856,7 +7856,7 @@ async fn test_unshare_screen_wayland(
 }
 
 #[gpui::test]
-async fn test_right_click_menu_behind_collab_panel(cx: &mut TestAppContext) {
+async fn test_tab_context_menu_hit_target(cx: &mut TestAppContext) {
     let mut server = TestServer::start(cx.executor().clone()).await;
     let client_a = server.create_client(cx, "user_a").await;
     let (_workspace_a, cx) = client_a.build_test_workspace(cx).await;

@@ -15,21 +15,28 @@ test = false
 
 [features]
 test-support = [
+    "dep:anyhow",
+    "dep:client",
+    "dep:futures-lite",
+    "dep:rpc",
+    "dep:sum_tree",
+    "dep:time",
+    "dep:util",
     "gpui/test-support",
     "rpc/test-support",
 ]
 
 [dependencies]
-anyhow.workspace = true
-client.workspace = true
-futures-lite.workspace = true
+anyhow = { workspace = true, optional = true }
+client = { workspace = true, optional = true }
+futures-lite = { workspace = true, optional = true }
 component.workspace = true
 gpui.workspace = true
-rpc.workspace = true
-sum_tree.workspace = true
-time.workspace = true
+rpc = { workspace = true, optional = true }
+sum_tree = { workspace = true, optional = true }
+time = { workspace = true, optional = true }
 ui.workspace = true
-util.workspace = true
+util = { workspace = true, optional = true }
 workspace.workspace = true
 zed_actions.workspace = true
 

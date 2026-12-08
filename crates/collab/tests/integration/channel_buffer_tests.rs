@@ -4,7 +4,7 @@ use channel::ACKNOWLEDGE_DEBOUNCE_INTERVAL;
 use client::{Collaborator, LegacyUserId, ParticipantIndex};
 use collab::rpc::{CLEANUP_TIMEOUT, RECONNECT_TIMEOUT};
 
-use collab_ui::channel_view::ChannelView;
+use crate::channel_view::ChannelView;
 use collections::HashMap;
 use editor::{Anchor, Editor, MultiBufferOffset, ToOffset};
 use futures::future;
@@ -162,15 +162,15 @@ async fn test_channel_notes_participant_indices(
 
     // Clients A, B, and C open the channel notes
     let channel_view_a = cx_a
-        .update(|window, cx| ChannelView::open(channel_id, None, workspace_a.clone(), window, cx))
+        .update(|window, cx| ChannelView::open(channel_id, workspace_a.clone(), window, cx))
         .await
         .unwrap();
     let channel_view_b = cx_b
-        .update(|window, cx| ChannelView::open(channel_id, None, workspace_b.clone(), window, cx))
+        .update(|window, cx| ChannelView::open(channel_id, workspace_b.clone(), window, cx))
         .await
         .unwrap();
     let channel_view_c = cx_c
-        .update(|window, cx| ChannelView::open(channel_id, None, workspace_c.clone(), window, cx))
+        .update(|window, cx| ChannelView::open(channel_id, workspace_c.clone(), window, cx))
         .await
         .unwrap();
 
@@ -658,7 +658,6 @@ async fn test_channel_buffer_changes(
     server
         .simulate_long_connection_interruption(client_b.peer_id().unwrap(), deterministic.clone());
 
-    // Re-subscribe to channels after reconnection (simulates collab panel re-rendering)
     client_b.initialize_channel_store(cx_b);
     deterministic.run_until_parked();
 

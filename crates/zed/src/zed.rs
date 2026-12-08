@@ -781,8 +781,6 @@ fn initialize_panels(window: &mut Window, cx: &mut Context<Workspace>) -> Task<a
         let outline_panel = OutlinePanel::load(workspace_handle.clone(), cx.clone());
         let terminal_panel = ToolsPanel::load(workspace_handle.clone(), cx.clone());
         let git_panel = GitPanel::load(workspace_handle.clone(), cx.clone());
-        let channels_panel =
-            collab_ui::collab_panel::CollabPanel::load(workspace_handle.clone(), cx.clone());
         let debug_panel = DebugPanel::load(workspace_handle.clone(), cx);
 
         async fn add_panel_when_ready(
@@ -805,7 +803,6 @@ fn initialize_panels(window: &mut Window, cx: &mut Context<Workspace>) -> Task<a
             add_panel_when_ready(outline_panel, workspace_handle.clone(), cx.clone()),
             add_panel_when_ready(terminal_panel, workspace_handle.clone(), cx.clone()),
             add_panel_when_ready(git_panel, workspace_handle.clone(), cx.clone()),
-            add_panel_when_ready(channels_panel, workspace_handle.clone(), cx.clone()),
             add_panel_when_ready(debug_panel, workspace_handle.clone(), cx.clone()),
             initialize_agent_panel(workspace_handle.clone(), cx.clone()).map(|r| r.log_err()),
         );
@@ -1328,14 +1325,6 @@ fn register_actions(
              window: &mut Window,
              cx: &mut Context<Workspace>| {
                 workspace.toggle_panel_focus::<OutlinePanel>(window, cx);
-            },
-        )
-        .register_action(
-            |workspace: &mut Workspace,
-             _: &collab_ui::collab_panel::ToggleFocus,
-             window: &mut Window,
-             cx: &mut Context<Workspace>| {
-                workspace.toggle_panel_focus::<collab_ui::collab_panel::CollabPanel>(window, cx);
             },
         )
         .register_action(
@@ -6320,17 +6309,16 @@ mod tests {
                 "app_menu",
                 "assistant",
                 "assistant2",
+                "auto_sync",
                 "auto_update",
                 "branch_picker",
                 "bedrock",
                 "branches",
                 "buffer_search",
                 "call_hierarchy",
-                "channel_modal",
+                "citations",
                 "cli",
                 "client",
-                "collab",
-                "collab_panel",
                 "command_palette",
                 "console",
                 "context_server",
@@ -6355,6 +6343,7 @@ mod tests {
                 "image_viewer",
                 "inline_assistant",
                 "journal",
+                "json_canvas",
                 "keymap_editor",
                 "keystroke_input",
                 "language_selector",
@@ -6363,14 +6352,17 @@ mod tests {
                 "lsp_command_selector",
                 "lsp_tool",
                 "markdown",
+                "markdown_export",
                 "menu",
                 "multi_workspace",
                 "new_process_modal",
+                "note_graph",
                 "notebook",
                 "onboarding",
                 "outline",
                 "outline_panel",
                 "pane",
+                "pdf_viewer",
                 "picker",
                 "project_bookmarks",
                 "project_panel",
@@ -6398,6 +6390,7 @@ mod tests {
                 "theme_selector",
                 "toast",
                 "toolchain",
+                "typeset_preview",
                 "variable_list",
                 "vim",
                 "which_key",
@@ -6588,14 +6581,12 @@ mod tests {
             AppState::set_global(app_state.clone(), cx);
             theme_settings::init(theme::LoadThemes::JustBase, cx);
             audio::init(cx);
-            channel::init(&app_state.client, app_state.user_store.clone(), cx);
-            call::init(app_state.client.clone(), app_state.user_store.clone(), cx);
-            notifications::init(app_state.client.clone(), app_state.user_store.clone(), cx);
+
             workspace::init(app_state.clone(), cx);
             release_channel::init(Version::new(0, 0, 0), cx);
             command_palette::init(cx);
             editor::init(cx);
-            collab_ui::init(&app_state, cx);
+            title_bar::init(cx);
             git_ui::init(cx);
             project_panel::init(cx);
             outline_panel::init(cx);
@@ -9047,6 +9038,45 @@ mod tests {
 
     fn other_window() -> (Vec<PathBuf>, Vec<(String, bool)>) {
         (vec![PathBuf::from(path!("/other"))], Vec::new())
+    }
+
+    #[gpui::test]
+    async fn retired_collab_panel_in_saved_layout(cx: &mut TestAppContext) {
+        let app_state = init_startup_test(cx).await;
+        let docks = workspace::DockStructure {
+            left: workspace::DockData {
+                active_panel: Some("CollabPanel".to_owned()),
+                visible: true,
+                zoom: true,
+            },
+            ..Default::default()
+        };
+        cx.read(db::kvp::KeyValueStore::global)
+            .write_kvp(
+                "default_dock_state".into(),
+                serde_json::to_string(&docks).unwrap(),
+            )
+            .await
+            .unwrap();
+
+        let result = open_test_workspace_paths(Vec::new(), app_state, cx).await;
+        result
+            .window
+            .read_with(cx, |multi_workspace, cx| {
+                let workspace = multi_workspace.workspace().read(cx);
+                assert!(workspace.panel::<ProjectPanel>(cx).is_some());
+                for dock in workspace.all_docks() {
+                    assert!(
+                        dock.read(cx)
+                            .panel_index_for_persistent_name("CollabPanel", cx)
+                            .is_none()
+                    );
+                }
+                assert!(cx.all_action_names().iter().all(
+                    |name| !name.starts_with("collab_panel::") && !name.starts_with("collab::")
+                ));
+            })
+            .unwrap();
     }
 
     #[gpui::test]

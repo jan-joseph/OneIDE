@@ -1,10 +1,7 @@
 use crate::TestServer;
+use crate::channel_view::ChannelView;
 use call::{ActiveCall, Room};
 use client::ChannelId;
-use collab_ui::{
-    channel_view::ChannelView,
-    notifications::project_shared_notification::ProjectSharedNotification,
-};
 use editor::{Editor, MultiBuffer, MultiBufferOffset, PathKey, SelectionEffects};
 use gpui::proptest::prelude::*;
 use gpui::{
@@ -1542,7 +1539,6 @@ async fn test_following_across_workspaces(cx_a: &mut TestAppContext, cx_b: &mut 
         .unwrap();
 
     executor.run_until_parked();
-    assert_eq!(visible_push_notifications(cx_b).len(), 1);
 
     workspace_b.update_in(cx_b, |workspace, window, cx| {
         workspace.follow(client_a.peer_id().unwrap(), window, cx)
@@ -1574,7 +1570,6 @@ async fn test_following_across_workspaces(cx_a: &mut TestAppContext, cx_b: &mut 
         assert_eq!(item.tab_content_text(0, cx), SharedString::from("w.rs"));
     });
 
-    // TODO: in app code, this would be done by the collab_ui.
     active_call_b
         .update(&mut cx_b2, |call, cx| {
             let project = workspace_b_project_a.read(cx).project().clone();
@@ -1582,9 +1577,6 @@ async fn test_following_across_workspaces(cx_a: &mut TestAppContext, cx_b: &mut 
         })
         .await
         .unwrap();
-
-    // assert that there are no share notifications open
-    assert_eq!(visible_push_notifications(cx_b).len(), 0);
 
     // b moves to x.rs in a's project, and a follows
     workspace_b_project_a
@@ -1623,7 +1615,6 @@ async fn test_following_across_workspaces(cx_a: &mut TestAppContext, cx_b: &mut 
         .await
         .unwrap();
 
-    // TODO: in app code, this would be done by the collab_ui.
     active_call_b
         .update(cx_b, |call, cx| {
             let project = workspace_b.read(cx).project().clone();
@@ -1638,7 +1629,6 @@ async fn test_following_across_workspaces(cx_a: &mut TestAppContext, cx_b: &mut 
         .unwrap();
 
     executor.run_until_parked();
-    assert_eq!(visible_push_notifications(cx_a).len(), 1);
     cx_a.update(|_, cx| {
         workspace::join_in_room_project(
             project_b_id,
@@ -1652,7 +1642,6 @@ async fn test_following_across_workspaces(cx_a: &mut TestAppContext, cx_b: &mut 
 
     executor.run_until_parked();
 
-    assert_eq!(visible_push_notifications(cx_a).len(), 0);
     let window_a_project_b = *cx_a
         .windows()
         .iter()
@@ -1895,20 +1884,6 @@ async fn test_following_into_excluded_file(
     });
 }
 
-fn visible_push_notifications(cx: &mut TestAppContext) -> Vec<Entity<ProjectSharedNotification>> {
-    let mut ret = Vec::new();
-    for window in cx.windows() {
-        window
-            .update(cx, |window, _, _| {
-                if let Ok(handle) = window.downcast::<ProjectSharedNotification>() {
-                    ret.push(handle)
-                }
-            })
-            .unwrap();
-    }
-    ret
-}
-
 #[derive(Debug, PartialEq, Eq)]
 struct PaneSummary {
     active: bool,
@@ -1984,9 +1959,9 @@ async fn test_following_to_channel_notes_without_a_shared_project(
     cx_a.update(editor::init);
     cx_b.update(editor::init);
     cx_c.update(editor::init);
-    cx_a.update(collab_ui::channel_view::init);
-    cx_b.update(collab_ui::channel_view::init);
-    cx_c.update(collab_ui::channel_view::init);
+    cx_a.update(crate::channel_view::init);
+    cx_b.update(crate::channel_view::init);
+    cx_c.update(crate::channel_view::init);
 
     let channel_1_id = server
         .make_channel(
@@ -2041,7 +2016,7 @@ async fn test_following_to_channel_notes_without_a_shared_project(
 
     // Client A opens the notes for channel 1.
     let channel_notes_1_a = cx_a
-        .update(|window, cx| ChannelView::open(channel_1_id, None, workspace_a.clone(), window, cx))
+        .update(|window, cx| ChannelView::open(channel_1_id, workspace_a.clone(), window, cx))
         .await
         .unwrap();
     channel_notes_1_a.update_in(cx_a, |notes, window, cx| {
@@ -2096,7 +2071,7 @@ async fn test_following_to_channel_notes_without_a_shared_project(
 
     //  Client A opens the notes for channel 2.
     let channel_notes_2_a = cx_a
-        .update(|window, cx| ChannelView::open(channel_2_id, None, workspace_a.clone(), window, cx))
+        .update(|window, cx| ChannelView::open(channel_2_id, workspace_a.clone(), window, cx))
         .await
         .unwrap();
     channel_notes_2_a.update(cx_a, |notes, cx| {
@@ -2147,7 +2122,7 @@ pub(crate) async fn join_channel(
     client: &TestClient,
     cx: &mut TestAppContext,
 ) -> anyhow::Result<()> {
-    cx.update(|cx| workspace::join_channel(channel_id, client.app_state.clone(), None, None, cx))
+    cx.update(|cx| workspace::join_channel(channel_id, client.app_state.clone(), None, cx))
         .await
 }
 
@@ -2722,7 +2697,7 @@ async fn test_following_to_channel_notes_other_workspace(
     let (workspace_a2, cx_a2) = client_a.build_test_workspace(&mut cx_a2).await;
     cx_a2.update(|window, _| window.activate_window());
     cx_a2
-        .update(|window, cx| ChannelView::open(channel, None, workspace_a2, window, cx))
+        .update(|window, cx| ChannelView::open(channel, workspace_a2, window, cx))
         .await
         .unwrap();
     cx_a2.run_until_parked();
