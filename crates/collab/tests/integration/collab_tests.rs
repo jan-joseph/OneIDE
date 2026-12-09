@@ -6,6 +6,7 @@ mod auto_watch_tests;
 mod channel_buffer_tests;
 mod channel_guest_tests;
 mod channel_tests;
+// ONEIDE: collab_ui and collab_panel_tests are removed; keep local ChannelView for collab integration tests.
 mod channel_view;
 mod db_tests;
 mod editor_tests;

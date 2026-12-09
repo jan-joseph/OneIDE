@@ -135,7 +135,7 @@ pub fn init(languages: Arc<LanguageRegistry>, fs: Arc<dyn Fs>, node: NodeRuntime
         },
         LanguageInfo {
             name: "markdown",
-            // OneIDE ships markdown-oxide built in for Obsidian-grade
+            // ONEIDE: Ship markdown-oxide built in for Obsidian-grade
             // wikilinks/backlinks; disable per-user with
             // `"languages": {"Markdown": {"language_servers": ["!markdown-oxide"]}}`.
             adapters: vec![markdown_oxide_adapter],

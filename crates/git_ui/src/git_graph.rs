@@ -48,6 +48,7 @@ use std::{
     time::{Duration, Instant},
 };
 use task::ResolvedTask;
+// ONEIDE: Tools dock integration for Git Graph.
 use terminal_view::terminal_panel::ToolsPanel;
 use zed_actions::{
     buffer_search,
@@ -586,10 +587,12 @@ actions!(
     [
         /// Opens the Git Graph Tab.
         Open,
+        // ONEIDE: begin. Actions for opening and toggling Git Graph in the Tools dock.
         /// Opens the Git Graph in the tools panel.
         OpenInTerminalPanel,
         /// Shows or hides the Git Graph in the tools panel.
         ToggleInTerminalPanel,
+        // ONEIDE: end
         /// Focuses the search field.
         FocusSearch,
         /// Focuses the next git graph tab stop.
@@ -1086,6 +1089,7 @@ pub fn init(cx: &mut App) {
     workspace::register_serializable_item::<GitGraph>(cx);
 
     cx.observe_new(|workspace: &mut workspace::Workspace, _, _| {
+        // ONEIDE: begin. Toggle and open Git Graph inside the Tools dock.
         workspace.register_action(open_in_terminal_panel);
         workspace.register_action(|workspace, _: &ToggleInTerminalPanel, window, cx| {
             if terminal_graph_is_visible(workspace, window, cx) {
@@ -1095,6 +1099,7 @@ pub fn init(cx: &mut App) {
                 open_in_terminal_panel(workspace, &OpenInTerminalPanel, window, cx);
             }
         });
+        // ONEIDE: end
         workspace.register_action_renderer(|div, workspace, window, cx| {
             div.when_some(
                 resolve_file_history_target(workspace, window, cx),
@@ -1182,6 +1187,7 @@ pub fn init(cx: &mut App) {
     .detach();
 }
 
+// ONEIDE: begin. Helpers to check and open Git Graph inside the Tools dock.
 pub(crate) fn terminal_graph_is_visible(workspace: &Workspace, window: &Window, cx: &App) -> bool {
     let Some(panel) = workspace.panel::<ToolsPanel>(cx) else {
         return false;
@@ -1274,6 +1280,7 @@ fn open_in_terminal_panel(
     workspace.reveal_panel::<ToolsPanel>(window, cx);
     pane.update(cx, |pane, cx| pane.focus_active_item(window, cx));
 }
+// ONEIDE: end
 
 /// Resolves a `git::FileHistory` target from a known project path (used by
 /// callers like `project_panel` that own a focused selection but cannot be
@@ -5595,6 +5602,7 @@ mod tests {
         });
     }
 
+    // ONEIDE: Verify Git Graph opens and toggles in the Tools dock.
     #[gpui::test]
     async fn test_open_graph_in_terminal_panel(cx: &mut TestAppContext) {
         cx.executor().allow_parking();

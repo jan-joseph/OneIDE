@@ -1,3 +1,4 @@
+// ONEIDE: Moved from deleted collab_ui crate so collab integration tests can still exercise channel buffers.
 use anyhow::Result;
 use channel::{Channel, ChannelBuffer, ChannelBufferEvent, ChannelStore};
 use client::{

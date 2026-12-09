@@ -467,6 +467,7 @@ enum Match {
     CreateNew(ProjectPath),
 }
 
+// ONEIDE: Channel search is removed from FileFinder with collaboration channels.
 impl Match {
     fn relative_path(&self) -> Option<&Arc<RelPath>> {
         match self {

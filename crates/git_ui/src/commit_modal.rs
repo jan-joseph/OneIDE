@@ -439,6 +439,7 @@ impl CommitModal {
                             .overflow_x_hidden()
                             .child(branch_picker),
                     )
+                    // ONEIDE: Co-author picker is removed with built-in calls.
                     .children(generate_commit_message),
             )
             .child(

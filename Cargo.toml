@@ -217,11 +217,13 @@ members = [
     "crates/sqlez_macros",
     "crates/streaming_diff",
     "crates/sum_tree",
+    # ONEIDE: begin. Fork-owned OneIDE crates.
     "crates/oneide_disk_changes",
     "crates/oneide_migration",
     "crates/oneide_recovery",
     "crates/oneide_sync",
     "crates/oneide_update",
+    # ONEIDE: end
     "crates/svg_preview",
     "crates/syntax_theme",
     "crates/system_specs",
@@ -508,11 +510,13 @@ sqlez = { path = "crates/sqlez" }
 sqlez_macros = { path = "crates/sqlez_macros" }
 streaming_diff = { path = "crates/streaming_diff" }
 sum_tree = { path = "crates/sum_tree" }
+# ONEIDE: begin. Fork-owned OneIDE crates.
 oneide_disk_changes = { path = "crates/oneide_disk_changes" }
 oneide_migration = { path = "crates/oneide_migration" }
 oneide_recovery = { path = "crates/oneide_recovery" }
 oneide_sync = { path = "crates/oneide_sync" }
 oneide_update = { path = "crates/oneide_update" }
+# ONEIDE: end
 svg_preview = { path = "crates/svg_preview" }
 syntax_theme = { path = "crates/syntax_theme" }
 system_specs = { path = "crates/system_specs" }

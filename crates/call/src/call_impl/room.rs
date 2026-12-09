@@ -1747,6 +1747,7 @@ fn spawn_room_connection(
                     }
                 });
 
+                // ONEIDE: CallSettings is removed with built-in calls.
                 let muted_by_user = client::IMPERSONATE_LOGIN.is_some();
                 this.live_kit = Some(LiveKitRoom {
                     room: Rc::new(room),

@@ -225,8 +225,10 @@ cp "crates/zed/resources/app-icon-oneide@2x.png" "${zed_dir}/share/icons/hicolor
 
 # .desktop
 export DO_STARTUP_NOTIFY="true"
+# ONEIDE: begin. OneIDE CLI and icon names.
 export APP_CLI="oneide"
 export APP_ICON="oneide"
+# ONEIDE: end
 export APP_ARGS="%U"
 if [[ "$channel" == "preview" ]]; then
   export APP_NAME="Zed Preview"
@@ -257,11 +259,13 @@ cp "assets/licenses.md" "${zed_dir}/licenses.md"
 
 # Create archive out of everything that's in the temp directory
 arch=$(uname -m)
+# ONEIDE: Package Linux release archive with OneIDE naming.
 archive="oneide-linux-${arch}.tar.gz"
 
 rm -rf "${archive}"
 remove_match="zed(-[a-zA-Z0-9]+)?-linux-$(uname -m)\.tar\.gz"
 ls "${target_dir}/release" | grep -E ${remove_match} | xargs -d "\n" -I {} rm -f "${target_dir}/release/{}" || true
+# ONEIDE: Package Linux release archive with OneIDE naming.
 tar -czvf "${target_dir}/release/$archive" -C ${temp_dir} "oneide.app"
 
 gzip -f --stdout --best "${temp_dir}/remote_server" > "${target_dir}/zed-remote-server-linux-${arch}.gz"

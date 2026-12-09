@@ -37,6 +37,7 @@ pub const COMPACTION_PROMPT: &str = include_str!("prompts/compaction_prompt.txt"
 pub const THREADS_LIST_MIN_WIDTH: Pixels = px(200.0);
 pub const THREADS_LIST_MAX_WIDTH: Pixels = px(800.0);
 
+// ONEIDE: CollabPanel is removed from PanelLayout.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PanelLayout {
     pub(crate) agent_dock: Option<DockPosition>,
@@ -2002,6 +2003,7 @@ mod tests {
         let WindowLayout::Editor(Some(user_layout)) = layout else {
             panic!("expected Editor(Some), got {:?}", layout);
         };
+        // ONEIDE: CollabPanel is removed from PanelLayout.
         assert_eq!(user_layout.agent_dock, Some(DockPosition::Right));
         assert_eq!(user_layout.project_panel_dock, None);
         assert_eq!(user_layout.outline_panel_dock, None);
@@ -2150,6 +2152,7 @@ mod tests {
                 .map(|u| PanelLayout::read_from(u.content.as_ref()))
                 .unwrap_or_default();
 
+            // ONEIDE: CollabPanel is removed from PanelLayout.
             assert_eq!(user_layout.agent_dock, Some(DockPosition::Right));
             assert_eq!(user_layout.project_panel_dock, Some(DockSide::Left));
             // Other fields weren't in user settings and didn't need changing.
@@ -2219,6 +2222,7 @@ mod tests {
                 .map(|u| PanelLayout::read_from(u.content.as_ref()))
                 .unwrap_or_default();
 
+            // ONEIDE: CollabPanel is removed from PanelLayout.
             assert_eq!(user_layout.agent_dock, Some(DockPosition::Right));
             assert_eq!(user_layout.project_panel_dock, Some(DockSide::Right));
             assert_eq!(user_layout.outline_panel_dock, Some(DockSide::Left));
@@ -2234,6 +2238,7 @@ mod tests {
                     layout
                 );
             };
+            // ONEIDE: CollabPanel is removed from PanelLayout.
             assert_eq!(user_layout.agent_dock, Some(DockPosition::Right));
             assert_eq!(user_layout.project_panel_dock, Some(DockSide::Right));
         });

@@ -7,6 +7,7 @@ use gpui::{Entity, TestAppContext, WindowHandle};
 use project::{Project, debugger::session::Session};
 use settings::SettingsStore;
 use task::SharedTaskContext;
+// ONEIDE: Tools dock replaces TerminalPanel.
 use terminal_view::terminal_panel::ToolsPanel;
 use workspace::MultiWorkspace;
 
@@ -74,6 +75,7 @@ pub async fn init_test_workspace(
         .update(cx, |multi, window, cx| {
             let weak_workspace = multi.workspace().downgrade();
             cx.spawn_in(window, async move |_, cx| {
+                // ONEIDE: Tools dock replaces TerminalPanel.
                 ToolsPanel::load(weak_workspace, cx.clone()).await
             })
         })

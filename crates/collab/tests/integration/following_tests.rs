@@ -1959,6 +1959,7 @@ async fn test_following_to_channel_notes_without_a_shared_project(
     cx_a.update(editor::init);
     cx_b.update(editor::init);
     cx_c.update(editor::init);
+    // ONEIDE: collab_ui is removed; initialize local channel_view.
     cx_a.update(crate::channel_view::init);
     cx_b.update(crate::channel_view::init);
     cx_c.update(crate::channel_view::init);

@@ -49,6 +49,7 @@ actions!(
         Toggle,
         /// Toggles focus on the terminal panel.
         ToggleFocus,
+        // ONEIDE: Select or start a terminal tab in the Tools dock.
         /// Shows the most recently used terminal in the panel.
         ShowTerminal
     ]
@@ -57,6 +58,7 @@ actions!(
 pub fn init(cx: &mut App) {
     cx.observe_new(
         |workspace: &mut Workspace, _window, _: &mut Context<Workspace>| {
+            // ONEIDE: begin. Tools dock replaces TerminalPanel and adds ShowTerminal.
             workspace.register_action(ToolsPanel::show_terminal);
             workspace.register_action(ToolsPanel::new_terminal);
             workspace.register_action(ToolsPanel::open_terminal);
@@ -72,11 +74,13 @@ pub fn init(cx: &mut App) {
                     }
                 }
             });
+            // ONEIDE: end
         },
     )
     .detach();
 }
 
+// ONEIDE: Tools dock hosts terminal tabs alongside non-terminal tools like Git Graph.
 pub struct ToolsPanel {
     pub(crate) active_pane: Entity<Pane>,
     pub(crate) center: PaneGroup,
@@ -86,6 +90,7 @@ pub struct ToolsPanel {
     pending_serialization: Task<Option<()>>,
     pending_terminals_to_add: usize,
     restoring: bool,
+    // ONEIDE: Track deferred terminal reveal while restoring panel state.
     show_terminal_after_restore: bool,
     _restoration: Task<()>,
     deferred_tasks: HashMap<TaskId, Task<()>>,
@@ -107,6 +112,7 @@ impl ToolsPanel {
             pending_serialization: Task::ready(None),
             pending_terminals_to_add: 0,
             restoring: false,
+            // ONEIDE: Track deferred terminal reveal while restoring panel state.
             show_terminal_after_restore: false,
             _restoration: Task::ready(()),
             deferred_tasks: HashMap::default(),
@@ -286,6 +292,7 @@ impl ToolsPanel {
         cx: &mut Context<Self>,
     ) -> Option<Task<Result<WeakEntity<Terminal>>>> {
         self.restoring = false;
+        // ONEIDE: begin. Preserve non-terminal items during restore and honor pending ShowTerminal requests.
         let has_items = self
             .center
             .panes()
@@ -300,6 +307,7 @@ impl ToolsPanel {
             return None;
         }
         if self.active && (self.is_empty(cx) || (requested && self.pending_terminals_to_add == 0)) {
+            // ONEIDE: end
             let working_directory = self
                 .workspace
                 .update(cx, |workspace, cx| default_working_directory(workspace, cx))
@@ -630,6 +638,7 @@ impl ToolsPanel {
         })
     }
 
+    // ONEIDE: begin. Reuse an existing shell across split panes or start one when requested.
     fn show_terminal(
         workspace: &mut Workspace,
         _: &ShowTerminal,
@@ -692,6 +701,7 @@ impl ToolsPanel {
         item.act_as::<TerminalView>(cx).is_some()
             || item.downcast::<FailedToSpawnTerminal>().is_some()
     }
+    // ONEIDE: end
 
     pub fn open_terminal(
         workspace: &mut Workspace,
@@ -1283,6 +1293,7 @@ impl ToolsPanel {
         })
     }
 
+    // ONEIDE: Check all Tools dock panes for any items (not only terminals).
     fn is_empty(&self, cx: &App) -> bool {
         self.pending_terminals_to_add == 0
             && self
@@ -1327,6 +1338,7 @@ impl ToolsPanel {
             .is_some_and(|workspace| is_enabled_in_workspace(workspace.read(cx), cx))
     }
 
+    // ONEIDE: Allow toggling the Tools dock whenever it has items, even if shell creation is disabled.
     fn can_toggle(workspace: &Workspace, cx: &App) -> bool {
         is_enabled_in_workspace(workspace, cx)
             || workspace
@@ -1839,6 +1851,7 @@ impl Panel for ToolsPanel {
     fn set_active(&mut self, active: bool, window: &mut Window, cx: &mut Context<Self>) {
         let old_active = self.active;
         self.active = active;
+        // ONEIDE: Start a default shell only when activating an empty Tools dock.
         if !active || old_active == active || self.restoring || !self.is_empty(cx) {
             return;
         }
@@ -1867,6 +1880,7 @@ impl Panel for ToolsPanel {
             .panes()
             .into_iter()
             .flat_map(|pane| pane.read(cx).items())
+            // ONEIDE: Count only terminal tabs for the badge.
             .filter(|item| Self::is_terminal_item(item.as_ref(), cx))
             .count();
         if count == 0 {
@@ -1877,6 +1891,7 @@ impl Panel for ToolsPanel {
     }
 
     fn persistent_name() -> &'static str {
+        // ONEIDE: Share persistent name with TERMINAL_PANEL_KEY while renamed to ToolsPanel.
         TERMINAL_PANEL_KEY
     }
 
@@ -1885,6 +1900,7 @@ impl Panel for ToolsPanel {
     }
 
     fn icon(&self, _window: &Window, cx: &App) -> Option<IconName> {
+        // ONEIDE: Keep the dock button visible when non-terminal tools are open.
         if (self.is_enabled(cx) || !self.is_empty(cx)) && TerminalSettings::get_global(cx).button {
             Some(IconName::TerminalAlt)
         } else {
@@ -1892,6 +1908,7 @@ impl Panel for ToolsPanel {
         }
     }
 
+    // ONEIDE: begin. Tools dock terminal tab button behavior and ordering.
     fn icon_tooltip(&self, _window: &Window, _cx: &App) -> Option<&'static str> {
         Some("Terminal")
     }
@@ -1914,6 +1931,7 @@ impl Panel for ToolsPanel {
     fn activation_priority(&self) -> u32 {
         3
     }
+    // ONEIDE: end
 
     fn hide_button_setting(&self, _: &App) -> Option<workspace::HideStatusItem> {
         Some(workspace::HideStatusItem::new(|settings| {
@@ -2190,6 +2208,7 @@ mod tests {
         });
     }
 
+    // ONEIDE: Verify ShowTerminal reuses a pending shell or existing terminal in another pane.
     #[gpui::test]
     async fn test_show_terminal_reuses_pending_shell_and_other_pane(cx: &mut TestAppContext) {
         cx.executor().allow_parking();
@@ -2439,6 +2458,7 @@ mod tests {
         );
     }
 
+    // ONEIDE: Verify empty unsplit Tools dock restore spawns a shell only when activated.
     #[gpui::test]
     async fn test_empty_unsplit_panel_restore_waits_for_activation(cx: &mut TestAppContext) {
         cx.executor().allow_parking();

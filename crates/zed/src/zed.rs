@@ -87,6 +87,7 @@ use std::{
     sync::Arc,
     sync::atomic::{self, AtomicBool},
 };
+// ONEIDE: Tools dock replaces TerminalPanel.
 use terminal_view::terminal_panel::{self, ToolsPanel};
 use theme::{ActiveTheme, SystemAppearance, ThemeRegistry};
 use theme_settings::{ThemeSettings, load_user_theme};
@@ -779,6 +780,7 @@ fn initialize_panels(window: &mut Window, cx: &mut Context<Workspace>) -> Task<a
     cx.spawn_in(window, async move |workspace_handle, cx| {
         let project_panel = ProjectPanel::load(workspace_handle.clone(), cx.clone());
         let outline_panel = OutlinePanel::load(workspace_handle.clone(), cx.clone());
+        // ONEIDE: Load ToolsPanel instead of TerminalPanel; CollabPanel is removed.
         let terminal_panel = ToolsPanel::load(workspace_handle.clone(), cx.clone());
         let git_panel = GitPanel::load(workspace_handle.clone(), cx.clone());
         let debug_panel = DebugPanel::load(workspace_handle.clone(), cx);
@@ -1291,6 +1293,7 @@ fn register_actions(
                         Toast::new(
                             NotificationId::unique::<RegisterZedScheme>(),
                             format!(
+                                // ONEIDE: Report oneide:// URL scheme in registration toast.
                                 "oneide:// links will now open in {}.",
                                 ReleaseChannel::global(cx).display_name()
                             ),
@@ -1332,6 +1335,7 @@ fn register_actions(
              _: &terminal_panel::ToggleFocus,
              window: &mut Window,
              cx: &mut Context<Workspace>| {
+                // ONEIDE: Tools dock replaces TerminalPanel; CollabPanel toggle is removed.
                 workspace.toggle_panel_focus::<ToolsPanel>(window, cx);
             },
         )
@@ -6301,6 +6305,7 @@ mod tests {
                 .collect::<Vec<_>>();
             assert_eq!(actions_without_namespace, Vec::<&str>::new());
 
+            // ONEIDE: Collab namespaces are removed and fork namespaces are registered.
             let expected_namespaces = vec![
                 "action",
                 "activity_indicator",
@@ -6582,6 +6587,7 @@ mod tests {
             theme_settings::init(theme::LoadThemes::JustBase, cx);
             audio::init(cx);
 
+            // ONEIDE: Collab/call/channel/notifications init removed; initialize title_bar directly.
             workspace::init(app_state.clone(), cx);
             release_channel::init(Version::new(0, 0, 0), cx);
             command_palette::init(cx);
@@ -9040,6 +9046,7 @@ mod tests {
         (vec![PathBuf::from(path!("/other"))], Vec::new())
     }
 
+    // ONEIDE: Verify saved layouts referencing the retired CollabPanel restore cleanly.
     #[gpui::test]
     async fn retired_collab_panel_in_saved_layout(cx: &mut TestAppContext) {
         let app_state = init_startup_test(cx).await;

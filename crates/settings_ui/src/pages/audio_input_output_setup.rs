@@ -10,6 +10,7 @@ use crate::{SettingField, SettingsFieldMetadata, SettingsUiFile, update_settings
 
 pub(crate) const SYSTEM_DEFAULT: &str = "System Default";
 
+// ONEIDE: Voice calls are removed; keep only output audio device selection.
 fn get_current_output_device(
     current_id: Option<&DeviceId>,
     devices: &[AudioDeviceInfo],
@@ -21,6 +22,7 @@ fn get_current_output_device(
         .cloned()
 }
 
+// ONEIDE: Voice calls are removed; keep only output audio device selection.
 fn render_output_device_dropdown<F>(
     dropdown_id: impl Into<ElementId>,
     current_device_id: Option<DeviceId>,

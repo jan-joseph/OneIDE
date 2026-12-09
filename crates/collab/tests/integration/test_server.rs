@@ -361,6 +361,7 @@ impl TestServer {
             call::init(client.clone(), user_store.clone(), cx);
             channel::init(&client, user_store.clone(), cx);
             notifications::init(client.clone(), user_store, cx);
+            // ONEIDE: collab_ui is removed; initialize local channel_view and title_bar instead.
             crate::channel_view::init(cx);
             title_bar::init(cx);
             file_finder::init(cx);

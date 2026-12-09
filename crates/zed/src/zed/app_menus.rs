@@ -73,6 +73,7 @@ pub fn app_menus(cx: &mut App) -> Vec<Menu> {
             name: "OneIDE".into(),
             disabled: false,
             items: vec![
+                // ONEIDE: OneIDE app menu labels.
                 MenuItem::action("About OneIDE", zed_actions::About),
                 MenuItem::action("Check for Updates", auto_update::Check),
                 MenuItem::separator(),
@@ -105,12 +106,14 @@ pub fn app_menus(cx: &mut App) -> Vec<Menu> {
                 MenuItem::action("Install CLI", install_cli::InstallCliBinary),
                 MenuItem::separator(),
                 #[cfg(target_os = "macos")]
+                // ONEIDE: OneIDE app menu labels.
                 MenuItem::action("Hide OneIDE", super::Hide),
                 #[cfg(target_os = "macos")]
                 MenuItem::action("Hide Others", super::HideOthers),
                 #[cfg(target_os = "macos")]
                 MenuItem::action("Show All", super::ShowAll),
                 MenuItem::separator(),
+                // ONEIDE: OneIDE app menu labels.
                 MenuItem::action("Quit OneIDE", Quit),
             ],
         },

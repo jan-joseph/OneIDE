@@ -7448,6 +7448,7 @@ impl GitPanel {
                                     .child(toggle_commit_editor_button)
                                     .children(self.render_generate_commit_message_button(true, cx)),
                             )
+                            // ONEIDE: Co-author selection is removed with built-in calls.
                             .child(h_flex().gap_0p5().child(self.render_commit_button(cx))),
                     ),
             );
@@ -10164,6 +10165,7 @@ impl Panel for GitPanel {
         Some("Git Panel")
     }
 
+    // ONEIDE: Expose Git Graph as a companion button in the dock.
     fn companion_button(
         &self,
         window: &Window,
@@ -10201,6 +10203,7 @@ impl Panel for GitPanel {
     }
 
     fn activation_priority(&self) -> u32 {
+        // ONEIDE: Reorder dock buttons (Outline, Tools, Git).
         4
     }
 

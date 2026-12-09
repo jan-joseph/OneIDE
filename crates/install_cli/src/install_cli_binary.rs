@@ -24,8 +24,7 @@ const CANT_INSTALL_DOCS_URL: &str = "https://zed.dev/docs/macos#cant-install-cli
 /// commonly because the user is not an admin.
 async fn install_script(cx: &AsyncApp) -> Result<Option<PathBuf>> {
     let cli_path = cx.update(|cx| cx.path_for_auxiliary_executable("cli"))?;
-    // OneIDE installs its own command name so it never clobbers a real Zed
-    // install's `zed` symlink.
+    // ONEIDE: Install the `oneide` CLI name so it never clobbers a Zed install's `zed` symlink.
     let link_path = Path::new("/usr/local/bin/oneide");
     let bin_dir_path = link_path.parent().unwrap();
 
@@ -99,6 +98,7 @@ pub fn install_cli_binary(window: &mut Window, cx: &mut Context<Workspace>) {
             // The user dismissed the administrator prompt; nothing to do.
             Ok(None) => return Ok(()),
             Err(error) => {
+                // ONEIDE: Reference the oneide CLI and OneIDE app name.
                 log::error!("failed to install oneide CLI: {error:#}");
                 workspace.update(cx, |workspace, cx| {
                     struct CliInstallFailed;
@@ -108,6 +108,7 @@ pub fn install_cli_binary(window: &mut Window, cx: &mut Context<Workspace>) {
                         cx,
                         |cx| {
                             cx.new(|cx| {
+                                // ONEIDE: Reference the oneide CLI and OneIDE app name.
                                 MessageNotification::new(
                                     "You can add `oneide` to your PATH manually.",
                                     cx,
@@ -130,6 +131,7 @@ pub fn install_cli_binary(window: &mut Window, cx: &mut Context<Workspace>) {
                 Toast::new(
                     NotificationId::unique::<InstalledZedCli>(),
                     format!(
+                        // ONEIDE: Reference the oneide CLI and OneIDE app name.
                         "Installed `oneide` to {}. You can launch OneIDE from your terminal.",
                         path.to_string_lossy(),
                     ),
@@ -140,5 +142,6 @@ pub fn install_cli_binary(window: &mut Window, cx: &mut Context<Workspace>) {
         register_zed_scheme(cx).await.log_err();
         Ok(())
     })
+    // ONEIDE: Reference the oneide CLI and OneIDE app name.
     .detach_and_prompt_err("Cannot install the OneIDE CLI", window, cx, |_, _, _| None);
 }

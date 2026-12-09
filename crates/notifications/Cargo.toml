@@ -14,6 +14,7 @@ doctest = false
 test = false
 
 [features]
+# ONEIDE: begin. Collab notifications are removed in production; gate notification_store deps behind test-support.
 test-support = [
     "dep:anyhow",
     "dep:client",
@@ -25,6 +26,7 @@ test-support = [
     "gpui/test-support",
     "rpc/test-support",
 ]
+# ONEIDE: end
 
 [dependencies]
 anyhow = { workspace = true, optional = true }

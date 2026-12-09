@@ -31,6 +31,7 @@ use std::{
         atomic::{AtomicBool, AtomicUsize, Ordering},
     },
 };
+// ONEIDE: Tools dock replaces TerminalPanel.
 use terminal_view::terminal_panel::ToolsPanel;
 use tests::{active_debug_session_panel, init_test, init_test_workspace};
 use util::{path, rel_path::rel_path};
@@ -589,6 +590,7 @@ async fn test_handle_error_run_in_terminal_reverse_request(
 
     workspace
         .update(cx, |workspace, _window, cx| {
+            // ONEIDE: Tools dock replaces TerminalPanel.
             let terminal_panel = workspace.panel::<ToolsPanel>(cx).unwrap();
 
             assert_eq!(

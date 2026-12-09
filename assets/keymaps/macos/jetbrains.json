@@ -218,6 +218,7 @@
     },
   },
   {
+    // ONEIDE: CollabPanel is removed.
     "context": "Dock || Workspace || OutlinePanel || ProjectPanel",
     "bindings": {
       "escape": "editor::ToggleFocus",

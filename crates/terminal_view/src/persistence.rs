@@ -18,6 +18,7 @@ use workspace::{
     Workspace, WorkspaceDb, WorkspaceId,
 };
 
+// ONEIDE: Tools dock replaces TerminalPanel.
 use crate::{
     TerminalView, default_working_directory,
     terminal_panel::{ToolsPanel, new_terminal_pane},
@@ -56,6 +57,7 @@ fn build_serialized_pane_group(
     }
 }
 
+// ONEIDE: Serialize only terminal items (skipping non-terminal Tools dock tabs such as Git Graph).
 fn serialize_pane(pane: &Entity<Pane>, active: bool, cx: &mut App) -> SerializedPane {
     let pane = pane.read(cx);
     let mut serialized = SerializedPane {
@@ -112,7 +114,7 @@ pub(crate) fn deserialize_terminal_panel(
                 })?;
                 restored_items
             }
-            // An unsplit panel with no saved terminals starts its default shell on activation.
+            // ONEIDE: An unsplit Tools dock with no saved terminals starts its default shell lazily on activation.
             SerializedItems::WithSplits(SerializedPaneGroup::Pane(pane))
                 if pane.children.is_empty() =>
             {

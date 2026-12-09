@@ -1217,6 +1217,7 @@ mod tests {
         assert_eq!(request.open_paths, vec![path]);
     }
 
+    // ONEIDE: Verify retired channel links are ignored without breaking other open requests.
     #[gpui::test]
     fn retired_channel_links_leave_other_open_requests_intact(cx: &mut TestAppContext) {
         let request = cx.update(|cx| {

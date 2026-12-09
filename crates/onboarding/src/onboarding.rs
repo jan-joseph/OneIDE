@@ -348,6 +348,7 @@ impl Render for Onboarding {
                             .child(
                                 h_flex()
                                     .gap_4()
+                                    // ONEIDE: begin. OneIDE onboarding logo and welcome heading.
                                     .child(Vector::square(VectorName::OneIdeLogo, rems(2.5)))
                                     .child(
                                         v_flex()
@@ -355,6 +356,7 @@ impl Render for Onboarding {
                                                 Headline::new("Welcome to OneIDE")
                                                     .size(HeadlineSize::Small),
                                             )
+                                            // ONEIDE: end
                                             .child(
                                                 Label::new("Code and write in one place")
                                                     .color(Color::Muted)

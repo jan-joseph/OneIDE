@@ -138,6 +138,7 @@ else
     echo "cargo::warning=Missing ${document_icon_source}; macOS document icons may not appear in Finder."
 fi
 
+# ONEIDE: begin. Compile OneIDE macOS app icon asset catalog on dev channel.
 if [[ "$channel" == "dev" ]]; then
     icon_output=$(mktemp -d)
     xcrun actool crates/zed/resources/AppIcon.icon --compile "$icon_output" --app-icon AppIcon \
@@ -145,8 +146,10 @@ if [[ "$channel" == "dev" ]]; then
     cp "$icon_output/Assets.car" "${app_path}/Contents/Resources/Assets.car"
     /usr/libexec/PlistBuddy -c "Add :CFBundleIconName string AppIcon" "${app_path}/Contents/Info.plist"
 fi
+# ONEIDE: end
 
 if [[ -n "${MACOS_CERTIFICATE:-}" && -n "${MACOS_CERTIFICATE_PASSWORD:-}" && -n "${APPLE_ID:-}" && -n "${APPLE_APP_SPECIFIC_PASSWORD:-}" && -n "${APPLE_TEAM_ID:-}" ]]; then
+    # ONEIDE: Allow overriding the macOS signing identity.
     IDENTITY="${MACOS_SIGNING_IDENTITY:-Developer ID Application}"
     can_code_sign=true
 
@@ -239,7 +242,7 @@ function sign_app_binaries() {
     echo "Downloading git binary"
     download_git "${target_triple}" "${app_path}/Contents/MacOS/git"
 
-    # OneIDE does not embed Zed's provisioning profile: it belongs to Zed's
+    # ONEIDE: OneIDE does not embed Zed's provisioning profile: it belongs to Zed's
     # team, and none of the entitlements OneIDE signs with require one.
 
     if [[ $can_code_sign = true ]]; then
@@ -302,6 +305,7 @@ function sign_app_binaries() {
         ln -s /Applications ${dmg_source_directory}
 
         echo "Creating final DMG at ${dmg_file_path} using ${dmg_source_directory}"
+        # ONEIDE: Name the DMG volume OneIDE.
         hdiutil create -volname OneIDE -srcfolder "${dmg_source_directory}" -ov -format UDZO "${dmg_file_path}"
 
         # If someone runs this bundle script locally, a symlink will be placed in `dmg_source_directory`.
@@ -309,7 +313,7 @@ function sign_app_binaries() {
         echo "Removing symlink to /Applications from ${dmg_source_directory}"
         rm ${dmg_source_directory}/Applications
 
-        # Zed embeds its terms of service into the DMG here; those terms are
+        # ONEIDE: Zed embeds its terms of service into the DMG here; those terms are
         # Zed Industries' and do not apply to OneIDE builds, so skip them.
 
         if [[ $can_code_sign = true ]]; then

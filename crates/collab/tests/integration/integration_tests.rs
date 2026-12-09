@@ -7855,6 +7855,7 @@ async fn test_unshare_screen_wayland(
     });
 }
 
+// ONEIDE: Renamed after CollabPanel removal.
 #[gpui::test]
 async fn test_tab_context_menu_hit_target(cx: &mut TestAppContext) {
     let mut server = TestServer::start(cx.executor().clone()).await;

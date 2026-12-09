@@ -2277,6 +2277,7 @@ mod tests {
         });
     }
 
+    // ONEIDE: Verify OneIDE notebook defaults.
     #[test]
     fn oneide_notebooks_are_enabled_without_a_feature_flag() {
         assert!(
@@ -2921,6 +2922,7 @@ mod tests {
     /// Relative paths in a cell, like `pd.read_csv("train.csv")`, must resolve
     /// next to the notebook, as they do in Jupyter and VS Code, not at the
     /// worktree root.
+    // ONEIDE: Verify OneIDE notebook defaults.
     #[gpui::test]
     async fn oneide_kernel_starts_in_the_notebook_directory(cx: &mut TestAppContext) {
         cx.update(|cx| {

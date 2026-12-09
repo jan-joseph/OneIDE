@@ -1487,6 +1487,7 @@ pub struct TypesetPreviewSettingsContent {
     pub latex_engine: Option<LatexEngine>,
 }
 
+// ONEIDE: Typeset preview LaTeX engine setting.
 /// Which engine compiles `.tex` files for live preview.
 ///
 /// Conference templates routinely pin an engine — AAAI and many IEEE styles

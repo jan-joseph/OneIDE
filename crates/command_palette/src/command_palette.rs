@@ -635,6 +635,7 @@ impl PickerDelegate for CommandPaletteDelegate {
                     }
                 });
 
+                // ONEIDE: ZedLink / OpenZedUrl collab link interception is removed.
                 let intercept_result = if let Some(task) = intercept_task {
                     task.await
                 } else {

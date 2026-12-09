@@ -80,6 +80,7 @@ call = { workspace = true, features = ["test-support"] }
 channel.workspace = true
 client = { workspace = true, features = ["test-support"] }
 collab = { workspace = true, features = ["test-support"] }
+# ONEIDE: collab_ui is removed; integration tests use ui directly.
 ui.workspace = true
 collections = { workspace = true, features = ["test-support"] }
 command_palette_hooks.workspace = true

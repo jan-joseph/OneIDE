@@ -33,6 +33,7 @@ pub enum PanelEvent {
 
 pub use proto::PanelId;
 
+// ONEIDE: Companion dock button descriptor (used for Git Graph in the Tools dock).
 pub struct PanelButtonAction {
     pub selected: bool,
     pub icon: ui::IconName,
@@ -78,12 +79,14 @@ pub trait Panel: Focusable + EventEmitter<PanelEvent> + Render + Sized {
     fn icon(&self, window: &Window, cx: &App) -> Option<ui::IconName>;
     fn icon_tooltip(&self, window: &Window, cx: &App) -> Option<&'static str>;
     fn toggle_action(&self) -> Box<dyn Action>;
+    // ONEIDE: begin. Hooks for companion dock buttons and active-tab matching.
     fn button_matches_active_item(&self, _: &App) -> bool {
         true
     }
     fn companion_button(&self, _: &Window, _: &App) -> Option<PanelButtonAction> {
         None
     }
+    // ONEIDE: end
     fn icon_label(&self, _window: &Window, _: &App) -> Option<String> {
         None
     }
@@ -135,10 +138,12 @@ pub trait PanelHandle: Send + Sync {
     fn icon(&self, window: &Window, cx: &App) -> Option<ui::IconName>;
     fn icon_tooltip(&self, window: &Window, cx: &App) -> Option<&'static str>;
     fn toggle_action(&self, window: &Window, cx: &App) -> Box<dyn Action>;
+    // ONEIDE: begin. Hooks for companion dock buttons and active-tab matching.
     fn button_matches_active_item(&self, cx: &App) -> bool;
     fn companion_button(&self, _: &Window, _cx: &App) -> Option<PanelButtonAction> {
         None
     }
+    // ONEIDE: end
     fn icon_label(&self, window: &Window, cx: &App) -> Option<String>;
     fn panel_focus_handle(&self, cx: &App) -> FocusHandle;
     /// See `Panel::activation_focus_handle`.
@@ -252,12 +257,14 @@ where
         self.read(cx).toggle_action()
     }
 
+    // ONEIDE: begin. Hooks for companion dock buttons and active-tab matching.
     fn button_matches_active_item(&self, cx: &App) -> bool {
         self.read(cx).button_matches_active_item(cx)
     }
     fn companion_button(&self, window: &Window, cx: &App) -> Option<PanelButtonAction> {
         self.read(cx).companion_button(window, cx)
     }
+    // ONEIDE: end
 
     fn icon_label(&self, window: &Window, cx: &App) -> Option<String> {
         self.read(cx).icon_label(window, cx)
@@ -1393,6 +1400,7 @@ impl Render for Dock {
 }
 
 impl PanelButtons {
+    // ONEIDE: Dock buttons use larger icons and medium button sizing.
     fn icon_button(
         id: impl Into<gpui::ElementId>,
         icon: IconName,
@@ -1449,6 +1457,7 @@ impl Render for PanelButtons {
                 let dock_for_menu = dock_entity.clone();
                 let workspace_for_menu = workspace.clone();
 
+                // ONEIDE: Only highlight the dock button when the matching tab type is active.
                 let is_active_button =
                     Some(i) == active_index && is_open && panel.button_matches_active_item(cx);
                 let (action, tooltip) = if is_active_button {
@@ -1466,6 +1475,7 @@ impl Render for PanelButtons {
 
                 let focus_handle = dock.panel_button_focus_handle(window, cx);
                 let icon_label = entry.panel.icon_label(window, cx);
+                // ONEIDE: begin. Render companion dock buttons and focus panel on toggle-close.
                 let companion_button = panel.companion_button(window, cx).map(|button| {
                     let focus_handle = focus_handle.clone();
                     let action = button.action.boxed_clone();
@@ -1490,6 +1500,7 @@ impl Render for PanelButtons {
                 } else {
                     focus_handle
                 };
+                // ONEIDE: end
                 Some((
                     right_click_menu(name)
                         .menu(move |window, cx| {
@@ -1585,6 +1596,7 @@ impl Render for PanelButtons {
                         .trigger(move |is_active, _window, _cx| {
                             // Include active state in element ID to invalidate the cached
                             // tooltip when panel state changes (e.g., via keyboard shortcut)
+                            // ONEIDE: Use larger dock icon buttons.
                             let button = Self::icon_button(
                                 (name, is_active_button as u64),
                                 icon,
@@ -1612,6 +1624,7 @@ impl Render for PanelButtons {
                                 |this, count| this.child(CountBadge::new(count)),
                             )
                         })
+                        // ONEIDE: Include companion dock buttons alongside panel buttons.
                         .into_any_element(),
                     companion_button,
                 ))
@@ -1632,6 +1645,7 @@ impl Render for PanelButtons {
                         || dock.position == DockPosition::Right),
                 |this| this.child(Divider::vertical().color(DividerColor::Border)),
             )
+            // ONEIDE: Include companion dock buttons alongside panel buttons.
             .children(
                 buttons
                     .into_iter()

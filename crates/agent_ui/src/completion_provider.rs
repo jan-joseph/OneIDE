@@ -28,6 +28,7 @@ use project::{
 use rope::Point;
 use settings::Settings;
 use terminal::terminal_settings::TerminalSettings;
+// ONEIDE: Tools dock replaces TerminalPanel.
 use terminal_view::{TerminalView, terminal_panel::ToolsPanel};
 use text::{Anchor, ToOffset as _, ToPoint as _};
 use ui::IconName;
@@ -73,6 +74,7 @@ impl AgentContextSource {
                     .map(|text| AgentContextSelection::Terminal(vec![text]))
             }
             Self::TerminalPanel => {
+                // ONEIDE: Tools dock replaces TerminalPanel.
                 let panel = workspace.panel::<ToolsPanel>(cx)?;
                 let selections = panel.read(cx).terminal_selections(cx);
                 (!selections.is_empty()).then_some(AgentContextSelection::Terminal(selections))
@@ -99,6 +101,7 @@ impl AgentContextSource {
             }
         }
 
+        // ONEIDE: Tools dock replaces TerminalPanel.
         if let Some(panel) = workspace.panel::<ToolsPanel>(cx)
             && panel.focus_handle(cx).contains_focused(window, cx)
         {
@@ -132,6 +135,7 @@ impl AgentContextSource {
 }
 
 fn terminal_panel_dock_is_open(workspace: &Workspace, cx: &App) -> bool {
+    // ONEIDE: Tools dock replaces TerminalPanel.
     if workspace.panel::<ToolsPanel>(cx).is_none() {
         return false;
     }

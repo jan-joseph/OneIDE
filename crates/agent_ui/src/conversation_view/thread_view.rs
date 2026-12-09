@@ -6996,6 +6996,7 @@ impl ThreadView {
 
         let has_terminal_selection = workspace
             .upgrade()
+            // ONEIDE: Tools dock replaces TerminalPanel.
             .and_then(|ws| ws.read(cx).panel::<ToolsPanel>(cx))
             .is_some_and(|panel| !panel.read(cx).terminal_selections(cx).is_empty());
 

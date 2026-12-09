@@ -46,6 +46,7 @@ use project::{DisableAiSettings, Project};
 use prompt_store::PromptBuilder;
 use settings::{Settings, SettingsStore};
 
+// ONEIDE: Tools dock replaces TerminalPanel.
 use terminal_view::{TerminalView, terminal_panel::ToolsPanel};
 use ui::prelude::*;
 use util::{RangeExt, ResultExt, maybe};
@@ -134,6 +135,7 @@ impl InlineAssistant {
             let Some(workspace) = workspace_weak.upgrade() else {
                 return;
             };
+            // ONEIDE: Tools dock replaces TerminalPanel.
             let Some(terminal_panel) = workspace.read(cx).panel::<ToolsPanel>(cx) else {
                 return;
             };
@@ -145,6 +147,7 @@ impl InlineAssistant {
         .detach();
 
         cx.observe(workspace, |workspace, cx| {
+            // ONEIDE: Tools dock replaces TerminalPanel.
             let Some(terminal_panel) = workspace.read(cx).panel::<ToolsPanel>(cx) else {
                 return;
             };
@@ -1460,6 +1463,7 @@ impl InlineAssistant {
         window: &mut Window,
         cx: &mut App,
     ) -> Option<InlineAssistTarget> {
+        // ONEIDE: Tools dock replaces TerminalPanel.
         if let Some(terminal_panel) = workspace.panel::<ToolsPanel>(cx)
             && terminal_panel
                 .read(cx)

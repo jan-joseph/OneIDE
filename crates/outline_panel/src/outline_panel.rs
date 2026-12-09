@@ -5698,6 +5698,7 @@ impl Panel for OutlinePanel {
     }
 
     fn activation_priority(&self) -> u32 {
+        // ONEIDE: Reorder dock buttons so Outline appears before Tools and Git.
         2
     }
 

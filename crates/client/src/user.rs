@@ -1,3 +1,4 @@
+// ONEIDE: Contacts are removed in production builds and kept only for collab tests.
 #[cfg(feature = "test-support")]
 mod test_contacts;
 #[cfg(feature = "test-support")]
@@ -96,6 +97,7 @@ impl PartialEq for User {
 impl Eq for User {}
 
 pub struct UserStore {
+    // ONEIDE: Contacts are test-support only.
     #[cfg(feature = "test-support")]
     test_contacts: test_contacts::TestContacts,
     users: HashMap<u64, Arc<User>>,
@@ -141,6 +143,7 @@ impl UserStore {
         });
 
         Self {
+            // ONEIDE: Contacts are test-support only.
             #[cfg(feature = "test-support")]
             test_contacts: test_contacts::TestContacts::new(&client, cx),
             users: Default::default(),
@@ -218,11 +221,13 @@ impl UserStore {
                                 cx.emit(Event::PrivateUserInfoUpdated);
                                 cx.notify();
                             })?;
+                            // ONEIDE: Contacts are test-support only.
                             #[cfg(feature = "test-support")]
                             this.read_with(cx, |this, _| this.clear_contacts())?.await;
                         }
                         Status::ConnectionLost => {
                             this.update(cx, |_, cx| cx.notify())?;
+                            // ONEIDE: Contacts are test-support only.
                             #[cfg(feature = "test-support")]
                             this.read_with(cx, |this, _| this.clear_contacts())?.await;
                         }

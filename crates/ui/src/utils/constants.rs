@@ -12,6 +12,7 @@ pub const TRAFFIC_LIGHT_PADDING: f32 = if MACOS_SDK_26_OR_LATER { 78. } else { 7
 /// Returns the platform-appropriate title bar height.
 #[cfg(not(target_os = "windows"))]
 pub fn platform_title_bar_height(window: &Window) -> Pixels {
+    // ONEIDE: Linux title bar is at least 45px tall to accommodate larger labels and window borders.
     // The client-decorated Linux title bar overlaps both window borders, leaving a 43px row.
     let minimum_height = if cfg!(target_os = "linux") { 45. } else { 34. };
     (1.75 * window.rem_size()).max(px(minimum_height))

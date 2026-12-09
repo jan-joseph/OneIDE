@@ -1,3 +1,4 @@
+// ONEIDE: Contacts are removed from production builds; retained here under test-support for collab tests.
 use super::*;
 use crate::TypedEnvelope;
 use collections::HashSet;

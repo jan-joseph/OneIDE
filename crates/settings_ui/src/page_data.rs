@@ -75,6 +75,7 @@ pub(crate) fn settings_data(cx: &App) -> Vec<SettingsPage> {
         debugger_page(),
         terminal_page(),
         version_control_page(),
+        // ONEIDE: Collaboration settings are removed; expose only the Audio page.
         audio_page(),
         ai_page(cx),
         network_page(),
@@ -5276,6 +5277,7 @@ fn window_and_layout_page() -> SettingsPage {
             SettingsPageItem::SectionHeader("Window"),
             SettingsPageItem::SettingItem(SettingItem {
                 title: "Title Format",
+                // ONEIDE: Collaboration indicator is removed from window titles.
                 description: "Window title template. Available variables are `${projectName}`, `${fileName}`, `${filePath}`, `${relativePath}`, `${fileStem}`, `${remoteName}`, `${remoteHost}`, `${appName}`, `${branch}`, and `${separator}`. `${separator}` is omitted when adjacent variables are empty, but literal text is preserved. If the template renders to nothing, the default template is used instead.",
                 field: Box::new(SettingField {
                     organization_override: None,

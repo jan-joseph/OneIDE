@@ -310,7 +310,7 @@ function BuildInstaller {
             $appAppxFullName = "ZedIndustries.Zed.Nightly_1.0.0.0_neutral__japxn1gcva8rg"
         }
         "dev" {
-            # OneIDE branding: installer-facing values only. The mutex, exe
+            # ONEIDE: begin. OneIDE Windows installer branding: installer-facing values only. The mutex, exe
             # name, AppUserModelID, and appx identity stay Zed's — they are
             # contracts with the code and AppxManifest, not branding. The
             # AppId GUID is OneIDE's own so installs never collide with a
@@ -327,6 +327,7 @@ function BuildInstaller {
             $appUserId = "ZedIndustries.Zed.Dev"
             $appShellNameShort = "&OneIDE"
             $appAppxFullName = "ZedIndustries.Zed.Dev_1.0.0.0_neutral__japxn1gcva8rg"
+            # ONEIDE: end
         }
         default {
             Write-Error "can't bundle installer for $channel."

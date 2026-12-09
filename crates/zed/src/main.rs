@@ -798,6 +798,7 @@ fn main() {
         settings_profile_selector::init(cx);
         language_tools::init(cx);
 
+        // ONEIDE: Collab, calls, channels, and collab notifications are removed; initialize title_bar directly.
         title_bar::init(cx);
         git_ui::init(cx);
         feedback::init(cx);
@@ -806,9 +807,11 @@ fn main() {
         citations::init(cx);
         markdown_export::init(cx);
         markdown_writing::init(cx);
+        // ONEIDE: begin. Initialize OneIDE-owned services.
         oneide_disk_changes::init(cx);
         oneide_recovery::init(cx);
         oneide_sync::init(cx);
+        // ONEIDE: end
         tabular_data_preview::init(cx);
         svg_preview::init(cx);
         onboarding::init(cx);
@@ -918,6 +921,7 @@ fn main() {
         let urls: Vec<_> = args
             .paths_or_urls
             .iter()
+            // ONEIDE: Channel and call links are removed; parse URLs directly without ZedLink.
             .map(|arg| parse_url_arg(arg))
             .collect();
 
@@ -1817,6 +1821,7 @@ fn handle_open_request(request: OpenRequest, app_state: Arc<AppState>, cx: &mut 
         }));
     }
 
+    // ONEIDE: Channel and call links are removed; parse URLs directly without ZedLink.
     if let Some(task) = task {
         cx.spawn(async move |cx| {
             if let Err(err) = task.await {
@@ -2245,6 +2250,7 @@ impl ToString for IdType {
     }
 }
 
+// ONEIDE: Channel and call links are removed; parse URLs directly without ZedLink.
 fn parse_url_arg(arg: &str) -> String {
     match std::fs::canonicalize(Path::new(&arg)) {
         Ok(path) => format!("file://{}", path.display()),

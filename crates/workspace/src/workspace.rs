@@ -10963,6 +10963,7 @@ actions!(
     ]
 );
 
+// ONEIDE: Channel joining is removed from production builds and kept only for collab tests.
 #[cfg(any(test, feature = "test-support"))]
 async fn join_channel_internal(
     channel_id: ChannelId,
@@ -11113,6 +11114,7 @@ fn serialize_pane_handle(
     SerializedPane::new(items, active, pinned_count)
 }
 
+// ONEIDE: Channel joining is removed from production builds and kept only for collab tests.
 #[cfg(any(test, feature = "test-support"))]
 pub fn join_channel(
     channel_id: ChannelId,

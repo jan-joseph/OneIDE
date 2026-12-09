@@ -39,6 +39,7 @@ use terminal::{
     terminal_settings::{CursorShape, TerminalSettings},
 };
 use terminal_element::TerminalElement;
+// ONEIDE: Tools dock replaces TerminalPanel.
 use terminal_panel::ToolsPanel;
 use terminal_path_like_target::{hover_path_like_target, open_path_like_target};
 use terminal_scrollbar::TerminalScrollHandle;
@@ -215,6 +216,7 @@ impl TerminalView {
     ) {
         let local = action.local;
         let working_directory = default_working_directory(workspace, cx);
+        // ONEIDE: Tools dock replaces TerminalPanel.
         ToolsPanel::add_center_terminal(workspace, window, cx, move |project, cx| {
             if local {
                 project.create_local_terminal(cx)
@@ -579,6 +581,7 @@ impl TerminalView {
         let assistant_enabled = self
             .workspace
             .upgrade()
+            // ONEIDE: Tools dock replaces TerminalPanel.
             .and_then(|workspace| workspace.read(cx).panel::<ToolsPanel>(cx))
             .is_some_and(|terminal_panel| terminal_panel.read(cx).assistant_enabled());
         let context_menu = ContextMenu::build(window, cx, |menu, _, _| {
@@ -1760,6 +1763,7 @@ impl Item for TerminalView {
                     return false;
                 };
 
+                // ONEIDE: Tools dock replaces TerminalPanel.
                 let Some(terminal_panel) = workspace.read(cx).panel::<ToolsPanel>(cx) else {
                     return false;
                 };

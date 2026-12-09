@@ -65,6 +65,7 @@ const MAX_PROJECT_NAME_LENGTH: usize = 40;
 const MAX_BRANCH_NAME_LENGTH: usize = 40;
 const MAX_SHORT_SHA_LENGTH: usize = 8;
 
+// ONEIDE: Collab namespace is removed; move debug action to dev.
 actions!(
     dev,
     [
@@ -404,6 +405,7 @@ impl Render for TitleBar {
                 .when(is_signing_in, |this| {
                     this.child(
                         Label::new("Signing in…")
+                            // ONEIDE: Larger title bar labels.
                             .size(LabelSize::Large)
                             .color(Color::Muted)
                             .with_animation(
@@ -460,6 +462,7 @@ impl Render for TitleBar {
 }
 
 impl TitleBar {
+    // ONEIDE: Built-in calls and project sharing are removed.
     pub fn new(
         id: impl Into<ElementId>,
         workspace: &Workspace,
@@ -688,6 +691,7 @@ impl TitleBar {
                                     ))
                                     .into_any_element(),
                                 )
+                                // ONEIDE: Larger title bar labels.
                                 .child(Label::new(host).size(LabelSize::Large).truncate()),
                         ),
                     move |_window, cx| {
@@ -713,6 +717,7 @@ impl TitleBar {
 
         let button = Button::new("restricted_mode_trigger", "Restricted Mode")
             .style(ButtonStyle::Tinted(TintColor::Warning))
+            // ONEIDE: Larger title bar labels.
             .label_size(LabelSize::Large)
             .color(Color::Warning)
             .start_icon(
@@ -756,11 +761,13 @@ impl TitleBar {
                 Button::new("disconnected", "Disconnected")
                     .disabled(true)
                     .color(Color::Disabled)
+                    // ONEIDE: Larger title bar labels.
                     .label_size(LabelSize::Large)
                     .into_any_element(),
             );
         }
 
+        // ONEIDE: Built-in calls and project sharing are removed.
         None
     }
 
@@ -826,6 +833,7 @@ impl TitleBar {
             })
             .trigger_with_tooltip(
                 Button::new("project_name_trigger", display_name)
+                    // ONEIDE: Larger title bar labels.
                     .label_size(LabelSize::Large)
                     .tab_index(0isize)
                     .when(self.worktree_count(cx) > 1, |this| {
@@ -878,6 +886,7 @@ impl TitleBar {
             })
             .trigger_with_tooltip(
                 Button::new("project_name_trigger", display_name)
+                    // ONEIDE: Larger title bar labels.
                     .label_size(LabelSize::Large)
                     .tab_index(0isize)
                     .when(self.worktree_count(cx) > 1, |this| {
@@ -981,6 +990,7 @@ impl TitleBar {
                 .trigger_with_tooltip(
                     Button::new("worktree_picker_trigger", display_label)
                         .selected_style(ButtonStyle::Tinted(TintColor::Accent))
+                        // ONEIDE: Larger title bar labels.
                         .label_size(LabelSize::Large)
                         .color(Color::Muted)
                         .tab_index(0isize)
@@ -1014,6 +1024,7 @@ impl TitleBar {
                 let trigger = if is_detached_head {
                     Button::new("project_branch_trigger", "Create Branch")
                         .selected_style(ButtonStyle::Tinted(TintColor::Accent))
+                        // ONEIDE: Larger title bar labels.
                         .label_size(LabelSize::Large)
                         .tab_index(0isize)
                         .start_icon(
@@ -1024,6 +1035,7 @@ impl TitleBar {
                 } else {
                     Button::new("project_branch_trigger", branch_name)
                         .selected_style(ButtonStyle::Tinted(TintColor::Accent))
+                        // ONEIDE: Larger title bar labels.
                         .label_size(LabelSize::Large)
                         .color(Color::Muted)
                         .tab_index(0isize)
@@ -1073,6 +1085,7 @@ impl TitleBar {
                 .when(show_separator, |this| {
                     this.child(
                         Label::new("/")
+                            // ONEIDE: Larger title bar labels.
                             .size(LabelSize::Large)
                             .color(Color::Muted)
                             .alpha(0.25),
@@ -1103,17 +1116,20 @@ impl TitleBar {
             client::Status::UpgradeRequired => {
                 let auto_updater = auto_update::AutoUpdater::get(cx);
                 let label = match auto_updater.map(|auto_update| auto_update.read(cx).status()) {
+                    // ONEIDE: Reword reconnect prompt without collaboration branding.
                     Some(AutoUpdateStatus::Updated { .. }) => "Restart OneIDE to reconnect",
                     Some(AutoUpdateStatus::Installing { .. })
                     | Some(AutoUpdateStatus::Downloading { .. })
                     | Some(AutoUpdateStatus::Checking) => "Updating...",
                     Some(AutoUpdateStatus::Idle)
                     | Some(AutoUpdateStatus::Errored { .. })
+                    // ONEIDE: Reword reconnect prompt without collaboration branding.
                     | None => "Update OneIDE to reconnect",
                 };
 
                 Some(
                     Button::new("connection-status", label)
+                        // ONEIDE: Larger title bar labels.
                         .label_size(LabelSize::Large)
                         .on_click(|_, window, cx| {
                             if let Some(auto_updater) = auto_update::AutoUpdater::get(cx)
@@ -1135,6 +1151,7 @@ impl TitleBar {
         let client = self.client.clone();
         let workspace = self.workspace.clone();
         Button::new("sign_in", "Sign In")
+            // ONEIDE: Larger title bar labels.
             .label_size(LabelSize::Large)
             .tab_index(0isize)
             .on_click(move |_, window, cx| {
@@ -1201,6 +1218,7 @@ impl TitleBar {
                     h_flex()
                         .when_some(business_organization, |this, organization| {
                             this.gap_2()
+                                // ONEIDE: Larger title bar labels.
                                 .child(Label::new(&organization.name).size(LabelSize::Large))
                         })
                         .children(avatar),
@@ -1579,6 +1597,7 @@ mod tests {
             command_palette_hooks::init(cx);
         });
         let project = Project::test(fs::FakeFs::new(cx.executor()), [], cx).await;
+        // ONEIDE: Built-in calls are removed; no call::init needed.
         cx.update(init);
         let (workspace, cx) =
             cx.add_window_view(|window, cx| Workspace::test_new(project, window, cx));

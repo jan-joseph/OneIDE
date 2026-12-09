@@ -1,3 +1,4 @@
+// ONEIDE: Collab notification_store is kept only for test-support.
 #[cfg(feature = "test-support")]
 mod notification_store;
 

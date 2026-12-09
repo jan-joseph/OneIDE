@@ -1154,6 +1154,7 @@ impl Editor {
             };
 
             if let Some(url) = url {
+                // ONEIDE: ZedLink / OpenZedUrl collab link handling is removed; open URLs directly.
                 cx.update(|_, cx| cx.open_url(&url))?;
             }
 
@@ -1846,6 +1847,7 @@ impl Editor {
                 // If there is one url or file, open it directly
                 match first_url_or_file {
                     Some(Either::Left(url)) => {
+                        // ONEIDE: ZedLink / OpenZedUrl collab link handling is removed; open URLs directly.
                         cx.update(|_, cx| cx.open_url(&url))?;
                         Ok(Navigated::Yes)
                     }
