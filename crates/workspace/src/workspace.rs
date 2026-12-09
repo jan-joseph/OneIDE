@@ -12220,7 +12220,10 @@ pub fn join_in_room_project(
                 .ok();
             existing_window
         } else {
-            let active_call = cx.update(|cx| GlobalAnyActiveCall::global(cx).clone());
+            // ONEIDE: Production builds do not register GlobalAnyActiveCall; fail gracefully instead of panicking.
+            let active_call = cx
+                .update(|cx| GlobalAnyActiveCall::try_global(cx).cloned())
+                .context("no active call")?;
             let project = cx
                 .update(|cx| {
                     active_call.0.join_project(

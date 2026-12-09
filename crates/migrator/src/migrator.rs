@@ -256,6 +256,8 @@ pub fn migrate_settings(text: &str) -> Result<Option<String>> {
         MigrationType::Json(migrations::m_2026_08_30::nest_markdown_preview_settings),
         MigrationType::Json(migrations::m_2026_09_16::nest_agent_threads_sidebar_settings),
         MigrationType::Json(migrations::m_2026_09_29::move_copilot_enterprise_uri),
+        // ONEIDE: Strip retired collaboration settings from upgraded or Zed-imported settings.json files.
+        MigrationType::Json(migrations::oneide_remove_collab_settings::remove_collab_settings),
     ];
     run_migrations(text, migrations)
 }
@@ -5418,6 +5420,64 @@ mod tests {
                     }
                 }
             "#}),
+        );
+    }
+
+    // ONEIDE: Verify retired collaboration settings are stripped.
+    #[test]
+    fn test_oneide_remove_collab_settings_is_registered() {
+        assert_migrate_settings(
+            indoc! {r#"
+                {
+                    // Keep unrelated settings and comments
+                    "theme": "One Dark",
+                    "collaboration_panel": {
+                        "dock": "left",
+                        "button": true
+                    },
+                    "calls": {
+                        "mute_on_join": true,
+                        "share_on_join": false
+                    },
+                    "show_call_status_icon": false,
+                    "file_finder": {
+                        "include_channels": true,
+                        "file_icons": false
+                    }
+                }
+            "#},
+            Some(indoc! {r#"
+                {
+                    // Keep unrelated settings and comments
+                    "theme": "One Dark",
+                    "file_finder": {
+                        "file_icons": false
+                    }
+                }
+            "#}),
+        );
+        assert_migrate_settings(
+            indoc! {r#"
+                {
+                    "theme": "One Dark",
+                    "file_finder": {
+                        "include_channels": true
+                    }
+                }
+            "#},
+            Some(indoc! {r#"
+                {
+                    "theme": "One Dark"
+                }
+            "#}),
+        );
+        assert_migrate_settings(
+            indoc! {r#"
+                {
+                    "theme": "One Dark"
+                }
+            "#},
+            None,
         );
     }
 }

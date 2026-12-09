@@ -61,8 +61,7 @@ use crate::components::{
     text_field_a11y_state, theme_picker,
 };
 use crate::pages::{
-    CustomAgentForm, LlmProviderForm, McpServerForm, render_input_audio_device_dropdown,
-    render_output_audio_device_dropdown,
+    CustomAgentForm, LlmProviderForm, McpServerForm, render_output_audio_device_dropdown,
 };
 
 const NAVBAR_CONTAINER_TAB_INDEX: isize = 0;
@@ -680,7 +679,7 @@ fn init_renderers(cx: &mut App) {
         .add_basic_renderer::<settings::SemanticTokens>(render_dropdown)
         .add_basic_renderer::<settings::DocumentFoldingRanges>(render_dropdown)
         .add_basic_renderer::<settings::DocumentSymbols>(render_dropdown)
-        .add_basic_renderer::<settings::AudioInputDeviceName>(render_input_audio_device_dropdown)
+        // ONEIDE: Voice calls are removed; only the output audio device renderer is registered.
         .add_basic_renderer::<settings::AudioOutputDeviceName>(render_output_audio_device_dropdown)
         .add_basic_renderer::<settings::TerminalBell>(render_dropdown)
         // please semicolon stay on next line
@@ -6138,6 +6137,77 @@ pub mod test {
             settings_window.reset_list_state();
             settings_window.update_navbar_entry_from_scroll_position(window);
             assert_eq!(settings_window.navbar_entry, 2);
+        });
+    }
+
+    // ONEIDE: Guard against missing SectionHeader on the Audio page and other settings pages.
+    #[gpui::test]
+    fn settings_pages_start_with_section_header_and_audio_page_filters_cleanly(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let cx = cx.add_empty_window();
+        let settings_window = cx.update(|window, cx| {
+            register_settings(cx);
+            let app_state = AppState::test(cx);
+            AppState::set_global(app_state, cx);
+            let pages = page_data::settings_data(cx);
+            for page in &pages {
+                assert!(
+                    matches!(page.items.first(), Some(SettingsPageItem::SectionHeader(_))),
+                    "settings page {:?} must start with a SectionHeader",
+                    page.title
+                );
+            }
+
+            let audio_page = pages
+                .iter()
+                .find(|page| page.title == "Audio")
+                .expect("Audio settings page should exist");
+            assert_eq!(audio_page.items.len(), 2);
+
+            cx.new(|cx| {
+                let mut settings_window = SettingsWindow::test(window, cx);
+                settings_window.pages = pages;
+                settings_window.build_filter_table();
+                settings_window.build_navbar(cx);
+                settings_window.build_content_handles(window, cx);
+                settings_window.build_search_index();
+                settings_window.reset_list_state();
+                settings_window
+            })
+        });
+
+        settings_window.update_in(cx, |settings_window, window, cx| {
+            settings_window.search_bar.update(cx, |editor, cx| {
+                editor.set_text("#audio.experimental.output_audio_device", window, cx)
+            });
+            settings_window.update_matches(cx);
+        });
+
+        settings_window.read_with(cx, |settings_window, _| {
+            let audio_page_index = settings_window
+                .pages
+                .iter()
+                .position(|page| page.title == "Audio")
+                .unwrap();
+            let visible_audio_items: Vec<_> = settings_window.pages[audio_page_index]
+                .items
+                .iter()
+                .zip(&settings_window.filter_table[audio_page_index])
+                .filter_map(|(item, visible)| visible.then_some(item))
+                .collect();
+            assert_eq!(visible_audio_items.len(), 2);
+            assert!(matches!(
+                visible_audio_items[0],
+                SettingsPageItem::SectionHeader("Audio")
+            ));
+            assert!(matches!(
+                visible_audio_items[1],
+                SettingsPageItem::SettingItem(SettingItem {
+                    title: "Output Audio Device",
+                    ..
+                })
+            ));
         });
     }
 

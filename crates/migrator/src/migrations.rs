@@ -388,3 +388,10 @@ pub(crate) mod m_2026_09_29 {
 
     pub(crate) use settings::move_copilot_enterprise_uri;
 }
+
+// ONEIDE: Strip retired collaboration settings from upgraded or Zed-imported settings.json files.
+pub(crate) mod oneide_remove_collab_settings {
+    mod settings;
+
+    pub(crate) use settings::remove_collab_settings;
+}

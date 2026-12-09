@@ -1,6 +1,6 @@
 ---
 title: Admin Controls - Zed Business
-description: Configure AI, collaboration, and data sharing settings for your entire Zed Business organization.
+description: Configure AI and data sharing settings for your entire Zed Business organization.
 ---
 
 # Admin Controls

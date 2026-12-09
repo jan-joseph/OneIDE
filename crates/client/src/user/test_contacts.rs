@@ -2,8 +2,8 @@ use super::*;
 use crate::TypedEnvelope;
 use collections::HashSet;
 use futures::Future;
-use util::TryFutureExt as _;
 use gpui::{AsyncApp, Entity};
+use util::TryFutureExt as _;
 
 #[derive(Debug, PartialEq)]
 pub struct Contact {
