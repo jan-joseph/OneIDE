@@ -35,6 +35,43 @@ fn main() {
         println!("cargo:rustc-link-arg=-Wl,-ObjC");
 
         println!("cargo:rustc-link-arg=-Wl,-weak_framework,ScreenCaptureKit");
+
+        // ONEIDE: begin. Embed minimal bundle names in unbundled macOS `cargo run` binaries
+        // so the menu bar shows OneIDE instead of the raw `zed` executable name, without
+        // setting CFBundleIdentifier (which would trigger bundled-only notification/URL paths).
+        println!("cargo:rerun-if-env-changed=ZED_BUNDLE");
+        if std::env::var_os("ZED_BUNDLE").is_none()
+            && let Some(out_dir) = std::env::var_os("OUT_DIR")
+        {
+            let plist_path = std::path::Path::new(&out_dir).join("oneide-dev-info.plist");
+            let plist_contents = r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleName</key>
+    <string>OneIDE</string>
+    <key>CFBundleDisplayName</key>
+    <string>OneIDE</string>
+</dict>
+</plist>
+"#;
+            let needs_write = std::fs::read_to_string(&plist_path)
+                .map(|existing| existing != plist_contents)
+                .unwrap_or(true);
+            if needs_write {
+                std::fs::write(&plist_path, plist_contents)
+                    .expect("failed to write oneide-dev-info.plist");
+            }
+            println!("cargo:rustc-link-arg-bin=zed=-Xlinker");
+            println!("cargo:rustc-link-arg-bin=zed=-sectcreate");
+            println!("cargo:rustc-link-arg-bin=zed=-Xlinker");
+            println!("cargo:rustc-link-arg-bin=zed=__TEXT");
+            println!("cargo:rustc-link-arg-bin=zed=-Xlinker");
+            println!("cargo:rustc-link-arg-bin=zed=__info_plist");
+            println!("cargo:rustc-link-arg-bin=zed=-Xlinker");
+            println!("cargo:rustc-link-arg-bin=zed={}", plist_path.display());
+        }
+        // ONEIDE: end
     }
 
     // Populate git sha environment variable if git is available
