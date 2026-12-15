@@ -1338,7 +1338,10 @@ impl Editor {
             let tail;
             match &mode {
                 SelectMode::Character => {
-                    head = position.to_point(&display_map);
+                    // ONEIDE: Preview blocks can resize between the last paint and this drag event.
+                    head = display_map
+                        .clip_point(position, Bias::Left)
+                        .to_point(&display_map);
                     tail = pending.tail().to_point(buffer);
                 }
                 SelectMode::Word(original_range) => {

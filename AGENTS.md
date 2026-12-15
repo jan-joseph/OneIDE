@@ -20,6 +20,7 @@ Use **OneIDE** for the application and `oneide` for its CLI and URL scheme. OneI
 | --- | --- |
 | Live preview (the feature) | `crates/markdown_live_preview/` |
 | LaTeX math rendering for live preview | `crates/math_render/` |
+| Mermaid's `layered` layout substitutes for ELK. Keep the `layout-layered` feature enabled through dependency updates. | `crates/mermaid_render/Cargo.toml`, `crates/markdown_live_preview/src/tests.rs` (`test_mermaid_layered_layout_is_available`) |
 | PDF viewer (adopted from zed#51040) | `crates/pdf_viewer/` |
 | Live Typst/LaTeX preview | `crates/typeset_preview/` |
 | Read-only JSON Canvas viewer (`.canvas`; agents write the file, the view follows it) | `crates/json_canvas/`, `crates/zed/src/main.rs` (`init` after `editor::init`, so it wins over the text editor) |
@@ -37,6 +38,8 @@ Use **OneIDE** for the application and `oneide` for its CLI and URL scheme. OneI
 | Document menu (formatting, citations, export; see "Document menu") and File → Export; new OneIDE items go in the fork-owned file, not `app_menus.rs` | `crates/zed/src/zed/app_menus/document_menu.rs`, `crates/zed/src/zed/app_menus.rs` (three tagged hunks) |
 | Jupyter notebooks enabled by default (temporary; see below) | `crates/feature_flags/src/flags.rs`, `crates/repl/src/notebook/notebook_ui.rs`, `crates/repl/src/repl_editor.rs` |
 | Notebook markdown cells rendered by live preview, so they show math and the rest of what a note shows (see "Jupyter notebooks") | `crates/repl/src/notebook/cell.rs`, `crates/repl/Cargo.toml`, `crates/markdown_live_preview/src/markdown_live_preview.rs` (`reveal_source_only_while_focused`) |
+| Notebook cell undo and redo (see "Jupyter notebooks") | `crates/repl/src/notebook/notebook_ui/cell_history.rs`, `notebook_ui.rs`, `notebook_ui/disk_sync.rs`, `assets/keymaps/default-*.json` |
+| Vertical scrollbar for the notebook cell list | `crates/repl/src/notebook/notebook_ui.rs` (`cell_list` and `measure_all()` in `new`) |
 | In-app updates from GitHub releases (see "Cutting a release") | `crates/oneide_update/`, `crates/auto_update/src/auto_update.rs` (`init`, `get_release_asset`, `release_notes_url`, the macOS and Linux installers), `crates/auto_update_ui/src/auto_update_ui.rs` (app name), `crates/release_channel/src/lib.rs` (`poll_for_updates`) |
 | Files changed on disk while open: autosave looks at the file before writing, a notification offers Reload from Disk or Overwrite when there are unsaved edits, and notebooks follow their file (upstream's never noticed a change, and were dirty from the moment they opened, so closing one overwrote it) | `crates/oneide_disk_changes/`, `crates/editor/src/items.rs` (`save`), `crates/repl/src/notebook/notebook_ui/disk_sync.rs`, `crates/repl/src/notebook/notebook_ui.rs` (tagged hunks), `crates/repl/src/notebook/cell.rs` (`CodeCell::new`), `crates/repl/Cargo.toml` |
 | Crash recovery: panic logging and quarantining the file blamed for a launch crash (see "Crash recovery") | `crates/oneide_recovery/`, `crates/zed/src/main.rs` (panic hook, init), `crates/editor/src/items.rs` (skip on restore), `crates/markdown_live_preview/src/markdown_live_preview.rs` (`register_editor`) |
@@ -140,6 +143,8 @@ whenever you start depending on a new upstream behavior.
 
 OneIDE has no scheduled upstream merges. For a merge from Suzuri, compare against the
 Suzuri ref being integrated. For a direct Zed merge, use the relevant Zed ref.
+When Suzuri changes `CLAUDE.md`, port applicable merge and release guidance to
+`AGENTS.md` before resolving the conflict by keeping `CLAUDE.md` deleted.
 
 Merge on a branch (`git checkout -b merge-upstream-YYYY-MM-DD`), never straight onto `main`.
 The conflict-free case is the dangerous one — a 41-commit merge landed clean and still failed
@@ -278,7 +283,7 @@ the local copy once a merge brings the patch back as vendor code, and clear the 
 | --- | --- | --- |
 | Notebook save destroyed rich outputs (`display_data` images, HTML tables, JSON) and rewrote `execute_result` as `display_data`; cell source also gained a trailing newline, churning every cell | `crates/repl/src/notebook/cell.rs`, `crates/repl/src/outputs.rs` | [zed#63064](https://github.com/zed-industries/zed/pull/63064) |
 | Kernel picker offered an `ipykernel` install for externally managed interpreters, where no installer can succeed, and the failure toast showed uv's trailing `hint:` instead of the reason | `crates/repl/src/kernels/mod.rs`, `crates/repl/src/repl_editor.rs`, `crates/repl/src/components/kernel_options.rs` | [zed#63086](https://github.com/zed-industries/zed/pull/63086) (closed by us to fit the three-PR cap; to resubmit) |
-| Kernel picker showed a stale Python environment list: it was scanned once when the notebook opened, so a `.venv` created afterwards never appeared until the tab was reopened. The picker now rescans on open and updates in place | `crates/repl/src/components/kernel_options.rs`, `crates/repl/src/notebook/notebook_ui.rs`, `crates/zed/src/zed/quick_action_bar/repl_menu.rs` | [zed#64170](https://github.com/zed-industries/zed/pull/64170) (closed by us to fit the three-PR cap; to resubmit) |
+| The kernel picker rescans on open so a new `.venv` appears without reopening the notebook. The store observer now lives inside the lazy picker introduced by [zed#67825](https://github.com/zed-industries/zed/pull/67825). Rebuild the resubmission on that implementation. | `crates/repl/src/components/kernel_options.rs`, `crates/repl/src/notebook/notebook_ui.rs`, `crates/zed/src/zed/quick_action_bar/repl_menu.rs` | [zed#64170](https://github.com/zed-industries/zed/pull/64170) (closed by us to fit the three-PR cap; to resubmit) |
 | Kernel picker buried the project's own `.venv` among global interpreters (sorted by ipykernel presence, then name). Environments inside the worktree now sort first. The cherry-pick's test fixture gained `can_install_ipykernel` to compile against the #63086 carry; take upstream's version when either lands | `crates/repl/src/kernels/mod.rs`, `crates/repl/src/components/kernel_options.rs` | [zed#64187](https://github.com/zed-industries/zed/pull/64187) (closed by us to fit the three-PR cap; to resubmit) |
 | Notebook and REPL image outputs (matplotlib charts) kept their pixel width, capped only by `repl.max_columns`, so a pane narrower than the image clipped it on the right instead of scaling it down. Carried as harrywang/suzuri#74, the same diff squash-merged | `crates/repl/src/outputs/image.rs` | [zed#64349](https://github.com/zed-industries/zed/pull/64349) |
 | Running a notebook cell while its kernel was still starting failed with "the kernel is still starting" and the request was dropped, so the cell never ran even once the kernel came up. The notebook now queues the request behind the launch task, a second copy of what `Session::execute` already does. **The PR was closed** (per-contributor PR limit), and the copy is exactly the duplication the redesign below removes, so it stays fork-local until then | `crates/repl/src/notebook/notebook_ui.rs` | [zed#64274](https://github.com/zed-industries/zed/pull/64274) (closed) |
@@ -329,6 +334,21 @@ An unfocused cell also joins each paragraph's soft line breaks for display (a
 concealment drawn as a space, `MarkerSet::soft_breaks`), so a hard-wrapped notebook
 reflows as it does in Jupyter; the source is never rewritten, and the lines return while
 the cell is being edited. Notes do not do this.
+
+**Cell undo and redo.** Keep `notebook_ui/cell_history.rs` when the feature flag
+bridge goes away. In `notebook_ui.rs`, each of the five commands that move, insert
+or delete a cell starts with `self.begin_cells_change(cx)`. Add that call to any
+new command that changes cell membership or order so it can be undone. The capture
+listeners in `render` handle undo and redo before the focused editor
+(`suzuri_capture_listeners_run_before_the_focused_child` tests this ordering).
+Keep the command-mode bindings in `assets/keymaps/default-*.json` and the
+`clear_cell_history()` call on reload in `notebook_ui/disk_sync.rs`.
+
+**Cell list scrollbar.** The vertical scrollbar follows the editor's
+`scrollbar.show` setting. Keep `measure_all()` in `NotebookEditor::new` so the
+thumb reflects the full notebook height. If a merge brings in
+[zed#65469](https://github.com/zed-industries/zed/pull/65469), take upstream's
+implementation and drop the fork's scrollbar changes.
 
 # Document menu
 
@@ -423,6 +443,14 @@ dir. Two installer details are fork-owned: the DMG mounts at an explicit
 folder is `oneide.app`. All hunks are tagged `SUZURI:`. The macOS install rsyncs
 over the running bundle with no rollback, exactly as Zed does; the DMGs are
 Developer ID signed and notarized, so the result passes Gatekeeper.
+
+**Single-instance handoff.** Keep the compile-time `ZED_BUNDLE` check in
+`crates/zed/src/main.rs`. Bundled dev builds on Windows and Linux forward desktop
+file opens to the running OneIDE instance. Unbundled dev builds skip the check,
+and macOS uses Launch Services. In `script/bundle-windows.ps1`, keep the dev
+installer's `$appMutex = "Zed-Editor-Dev-Instance-Mutex"` in sync with the runtime.
+Copying the naming pattern from the other channels would prevent the installer
+from detecting a running instance.
 
 # Crash recovery
 

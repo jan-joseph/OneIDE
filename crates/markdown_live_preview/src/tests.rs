@@ -950,6 +950,54 @@ async fn test_disabling_restores_raw_markdown(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+async fn test_character_drag_across_code_fence(cx: &mut TestAppContext) {
+    let mut cx = markdown_test_context(cx).await;
+    let source = indoc::indoc! {"
+        Push a tag
+
+        ```sh
+        git tag oneide-v0.8.1
+        git push origin oneide-v0.8.1
+        ```
+
+        For GitHub device sign-in for folder sync"};
+    cx.set_state(&format!("ˇ{source}"));
+
+    for preview in [true, false] {
+        if !preview {
+            cx.dispatch_action(ToggleLivePreview);
+        }
+        for reversed in [false, true] {
+            cx.set_selections_state(&format!("ˇ{source}"));
+            cx.executor().run_until_parked();
+            assert_eq!(cx.display_text() != source, preview);
+
+            let last = cx.update_editor(|editor, _, cx| editor.display_snapshot(cx).max_point());
+            let top = cx.pixel_position_for(editor::DisplayPoint::zero());
+            let bottom = cx.pixel_position_for(last);
+            let (start, end) = if reversed {
+                (bottom, top)
+            } else {
+                (top, bottom)
+            };
+            cx.cx
+                .simulate_mouse_down(start, MouseButton::Left, Modifiers::none());
+            cx.cx
+                .simulate_mouse_move(end, MouseButton::Left, Modifiers::none());
+            cx.cx
+                .simulate_mouse_up(end, MouseButton::Left, Modifiers::none());
+            cx.executor().run_until_parked();
+
+            if reversed {
+                cx.assert_editor_state(&format!("«ˇ{source}»"));
+            } else {
+                cx.assert_editor_state(&format!("«{source}ˇ»"));
+            }
+        }
+    }
+}
+
+#[gpui::test]
 async fn test_settings_changes_toggle_live_preview_without_reopening(cx: &mut TestAppContext) {
     let mut cx = markdown_test_context(cx).await;
     cx.set_state("ˇplain line\nsome **bold** text\n");
@@ -8389,10 +8437,10 @@ async fn test_remote_relative_markdown_link_renders_pdf(
     let _headless = server_cx.new(|cx| {
         HeadlessProject::new(
             HeadlessAppState {
-                session,
+                session: session.clone(),
                 fs: server_fs.clone(),
                 http_client: Arc::new(http_client::BlockedHttpClient),
-                node_runtime: node_runtime::NodeRuntime::unavailable(),
+                managed_resources: HeadlessProject::create_managed_resources(session, cx),
                 languages: Arc::new(language::LanguageRegistry::new(
                     cx.background_executor().clone(),
                 )),
@@ -8417,10 +8465,11 @@ async fn test_remote_relative_markdown_link_renders_pdf(
         );
         project::Project::init(&client, cx);
         let user_store = cx.new(|cx| client::UserStore::new(client.clone(), cx));
+        let managed_resources = cx.new(|_| managed_resources::ManagedResourceStore::default());
         project::Project::remote(
             remote_client,
             client,
-            node_runtime::NodeRuntime::unavailable(),
+            managed_resources,
             user_store,
             languages,
             client_fs,
@@ -8656,6 +8705,33 @@ async fn test_open_diagram_click_keeps_the_block_rendered(cx: &mut TestAppContex
             .range()
     });
     assert_eq!(selection_before, selection_after);
+}
+
+/// Suzuri cannot ship Mermaid's ELK layout (EPL-2.0), so `"layout": "layered"` is
+/// the documented way to get a cleaner layout for a busy flowchart (#227). merman
+/// rejects an explicitly requested layout whose feature is not compiled in, so
+/// this fails if a merge drops `layout-layered` from `mermaid_render`.
+#[gpui::test]
+async fn test_mermaid_layered_layout_is_available(cx: &mut TestAppContext) {
+    let mut cx = markdown_test_context(cx).await;
+    let source = indoc::indoc! {r#"
+        %%{init: {"layout": "layered"}}%%
+        flowchart LR
+            Computer --> Box
+            subgraph Room
+                Board
+            end
+            Box <--> Board
+    "#};
+    let result = cx.update(|_, cx| {
+        let theme = crate::diagram_tab::mermaid_theme(cx);
+        mermaid_render::render_to_svg(source, &theme, &cx.svg_renderer())
+    });
+    assert!(
+        result.is_ok(),
+        "layered layout failed to render: {:?}",
+        result.err()
+    );
 }
 
 /// A diagram wider than the note keeps its natural size and scrolls sideways
