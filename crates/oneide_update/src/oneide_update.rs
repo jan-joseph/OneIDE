@@ -56,8 +56,8 @@ pub struct AppRelease {
 /// rather than the REST API. Unauthenticated API requests share a limit of 60
 /// an hour per IP address, which a university or office network exhausts
 /// between its users, and then every update check failed with HTTP 403
-/// (#240). The API is still asked when the web lookup fails, in case GitHub
-/// ever changes how that redirect behaves.
+/// (harrywang/suzuri#240). The API remains a fallback if GitHub changes
+/// how that redirect behaves.
 pub async fn latest_app_release(
     http_client: Arc<dyn HttpClient>,
     os: &str,
@@ -457,7 +457,7 @@ mod tests {
 
     /// github.com as the web lookup sees it: `/releases/latest` redirects to
     /// `latest_tag`, a download URL redirects when its file is in `published`,
-    /// and the REST API is rate limited, as it was for the reporter of #240.
+    /// and the REST API is rate limited as reported in harrywang/suzuri#240.
     fn fake_github_web(
         latest_tag: &'static str,
         published: &'static [&'static str],

@@ -9679,6 +9679,8 @@ impl GlobalAnyActiveCall {
         cx.try_global()
     }
 
+    // ONEIDE: Match join_channel's test gate because production builds omit calls.
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn global(cx: &App) -> &Self {
         cx.global()
     }
