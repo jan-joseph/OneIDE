@@ -2,24 +2,28 @@
 
 OneIDE is a code and writing editor tailored to my needs.
 
+**OneIDE is still in development. Releases are on hold for now.**
+
 ## Diff
 
-+ The Tools panel can hold terminal tabs and the Git Graph. You can also open the graph in an editor tab.
-+ The Terminal and Git Graph buttons switch to their respective tabs. Clicking the active button hides the dock and returns focus to the editor. Reopening it brings back the same tab.
-+ The Terminal button reuses an existing shell across split panes and starts one when needed. You can open the Git Graph without starting a shell.
-+ Title bar labels and dock buttons are larger. On Linux, the title bar also has a minimum height of 45 pixels.
-- Removed the Collab panel and OneIDE’s built-in calls, project and screen sharing, channel notes, contacts, and collaboration notifications.
+- 🟢 The Tools panel can hold terminal tabs and the Git Graph. You can also open the graph in an editor tab.
+- 🟢 The Terminal and Git Graph buttons switch to their respective tabs. Clicking the active button hides the dock and returns focus to the editor. Reopening it brings back the same tab.
+- 🟢 The Terminal button reuses an existing shell across split panes and starts one when needed. You can open the Git Graph without starting a shell.
+- 🟢 Title bar labels and dock buttons are larger. On Linux, the title bar also has a minimum height of 45 pixels.
+- 🔴 Removed the Collab panel and OneIDE’s built-in calls, project and screen sharing, channel notes, contacts, and collaboration notifications.
 
-## Releasing OneIDE
+## ~~Releasing OneIDE~~
 
-Keep the `dev` channel for OneIDE branding and updates. Bump `ONEIDE_VERSION` in
-`crates/oneide_update/src/oneide_update.rs` and commit the change. Leave the upstream
-Zed crate version unchanged. Push a matching `oneide-v<version>` tag to trigger
-[OneIDE Release](.github/workflows/oneide-release.yml). The workflow checks that the tag matches the constant.
+1. ~~Bump `ONEIDE_VERSION` in `crates/oneide_update/src/oneide_update.rs` and commit
+   the change. Leave the upstream Zed crate version unchanged.~~
+2. ~~Tag that commit `oneide-v<version>` using the same version and push the tag.~~
 
-Publish the desktop and remote server binaries from the same commit. Bundled builds
-fetch the server from the matching GitHub release. Use a debug build to test remote
-development before the tag exists.
+~~The [OneIDE Release workflow](.github/workflows/oneide-release.yml) verifies
+that the tag matches `ONEIDE_VERSION`, then builds and publishes the desktop and
+remote server binaries from the tagged commit.~~
+
+~~Bundled builds download the remote server from their matching GitHub release.
+Use a local debug build (`cargo run`) to test remote development before publishing.~~
 
 ## Crash recovery
 
