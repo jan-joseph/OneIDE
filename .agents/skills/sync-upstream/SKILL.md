@@ -116,7 +116,7 @@ any failure, leaving screenshots for review:
 
 ```sh
 DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer cargo build -p zed \
-  && .claude/skills/sync-upstream/smoke.sh "$PWD/target/debug/zed" "$CLAUDE_JOB_DIR/tmp/smoke"
+  && .agents/skills/sync-upstream/smoke.sh "$PWD/target/debug/zed"
 ```
 
 It takes keyboard focus for about a minute; do not run it while another job is driving

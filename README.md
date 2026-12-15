@@ -10,6 +10,26 @@ OneIDE is a code and writing editor tailored to my needs.
 + Title bar labels and dock buttons are larger. On Linux, the title bar also has a minimum height of 45 pixels.
 - Removed the Collab panel and OneIDE’s built-in calls, project and screen sharing, channel notes, contacts, and collaboration notifications.
 
+## Releasing OneIDE
+
+Keep the `dev` channel for OneIDE branding and updates. Bump `ONEIDE_VERSION` in
+`crates/oneide_update/src/oneide_update.rs` and commit the change. Leave the upstream
+Zed crate version unchanged. Push a matching `oneide-v<version>` tag to trigger
+[OneIDE Release](.github/workflows/oneide-release.yml). The workflow checks that the tag matches the constant.
+
+Publish the desktop and remote server binaries from the same commit. Bundled builds
+fetch the server from the matching GitHub release. Use a debug build to test remote
+development before the tag exists.
+
+## Crash recovery
+
+If OneIDE panics within 30 seconds of activating a file, it restores that file with
+live preview disabled on the next launch. A second consecutive crash attributed to
+the same file skips it during session restore. A clean exit clears the crash history.
+
+Check `OneIDE.log` for the panic and backtrace (`~/Library/Logs/OneIDE/OneIDE.log`
+on macOS). Recovery state lives in `oneide-recovery.json` in the OneIDE data directory.
+
 ## Credits
 
 Thank you everyone!
