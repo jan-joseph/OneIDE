@@ -950,6 +950,54 @@ async fn test_disabling_restores_raw_markdown(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+async fn test_character_drag_across_code_fence(cx: &mut TestAppContext) {
+    let mut cx = markdown_test_context(cx).await;
+    let source = indoc::indoc! {"
+        Push a tag
+
+        ```sh
+        git tag oneide-v0.8.1
+        git push origin oneide-v0.8.1
+        ```
+
+        For GitHub device sign-in for folder sync"};
+    cx.set_state(&format!("ˇ{source}"));
+
+    for preview in [true, false] {
+        if !preview {
+            cx.dispatch_action(ToggleLivePreview);
+        }
+        for reversed in [false, true] {
+            cx.set_selections_state(&format!("ˇ{source}"));
+            cx.executor().run_until_parked();
+            assert_eq!(cx.display_text() != source, preview);
+
+            let last = cx.update_editor(|editor, _, cx| editor.display_snapshot(cx).max_point());
+            let top = cx.pixel_position_for(editor::DisplayPoint::zero());
+            let bottom = cx.pixel_position_for(last);
+            let (start, end) = if reversed {
+                (bottom, top)
+            } else {
+                (top, bottom)
+            };
+            cx.cx
+                .simulate_mouse_down(start, MouseButton::Left, Modifiers::none());
+            cx.cx
+                .simulate_mouse_move(end, MouseButton::Left, Modifiers::none());
+            cx.cx
+                .simulate_mouse_up(end, MouseButton::Left, Modifiers::none());
+            cx.executor().run_until_parked();
+
+            if reversed {
+                cx.assert_editor_state(&format!("«ˇ{source}»"));
+            } else {
+                cx.assert_editor_state(&format!("«{source}ˇ»"));
+            }
+        }
+    }
+}
+
+#[gpui::test]
 async fn test_settings_changes_toggle_live_preview_without_reopening(cx: &mut TestAppContext) {
     let mut cx = markdown_test_context(cx).await;
     cx.set_state("ˇplain line\nsome **bold** text\n");

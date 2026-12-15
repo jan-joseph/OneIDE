@@ -9904,6 +9904,59 @@ fn test_move_line_up_down_with_blocks(cx: &mut TestAppContext) {
     });
 }
 
+// ONEIDE: A Markdown preview block can change height between painting and a drag event.
+#[gpui::test]
+async fn test_character_drag_after_block_resize(cx: &mut TestAppContext) {
+    init_test(cx, |_| {});
+    let mut cx = EditorTestContext::new(cx).await;
+    cx.set_state(
+        "ˇtop\n```sh\ncommand\n```\n\nFor GitHub device sign-in for folder sync\ncafé\nlast line",
+    );
+
+    cx.update_editor(|editor, window, cx| {
+        let buffer = editor.buffer.read(cx).snapshot(cx);
+        let block = editor.insert_blocks(
+            [BlockProperties {
+                placement: BlockPlacement::Replace(
+                    buffer.anchor_after(Point::new(1, 0))..=buffer.anchor_after(Point::new(3, 0)),
+                ),
+                height: Some(3),
+                style: BlockStyle::Fixed,
+                render: Arc::new(|_| div().into_any()),
+                priority: 0,
+            }],
+            None,
+            cx,
+        )[0];
+        let painted = editor.display_snapshot(cx);
+        editor.begin_selection(DisplayPoint::zero(), false, 1, window, cx);
+        editor.resize_blocks([(block, 4)].into_iter().collect(), None, cx);
+
+        // The old paragraph now hits a blank line. The old last line hits
+        // either past the end of "café" or inside its final code point.
+        for (old, expected) in [
+            (Point::new(5, 32), Point::new(4, 0)),
+            (Point::new(7, 8), Point::new(6, 5)),
+            (Point::new(7, 4), Point::new(6, 3)),
+        ] {
+            let position = old.to_display_point(&painted);
+            editor.update_selection(
+                position,
+                position.column(),
+                gpui::Point::default(),
+                window,
+                cx,
+            );
+            let selection = editor
+                .selections
+                .newest::<Point>(&editor.display_snapshot(cx));
+            assert_eq!(selection.tail(), Point::zero());
+            assert_eq!(selection.head(), expected);
+        }
+        editor.end_selection(window, cx);
+    });
+}
+
 #[gpui::test]
 async fn test_selections_and_replace_blocks(cx: &mut TestAppContext) {
     init_test(cx, |_| {});
