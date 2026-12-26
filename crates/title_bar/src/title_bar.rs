@@ -54,7 +54,7 @@ use update_version::UpdateVersion;
 use util::ResultExt;
 use workspace::{
     AccessibleMode, MultiWorkspace, ToggleWorktreeSecurity, Workspace,
-    notifications::{NotifyResultExt, NotifyTaskExt as _},
+    notifications::NotifyTaskExt as _,
 };
 
 use zed_actions::OpenRemote;
@@ -383,11 +383,6 @@ impl Render for TitleBar {
                     | client::Status::Authenticated
                     | client::Status::Connecting
             );
-        let is_signed_out_or_auth_error = user.is_none()
-            && matches!(
-                status,
-                client::Status::SignedOut | client::Status::AuthenticationError
-            );
 
         children.push(
             h_flex()
@@ -396,12 +391,7 @@ impl Render for TitleBar {
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .children(self.render_connection_status(status, cx))
                 .child(self.update_version.clone())
-                .when(
-                    user.is_none()
-                        && is_signed_out_or_auth_error
-                        && TitleBarSettings::get_global(cx).show_sign_in,
-                    |this| this.child(self.render_sign_in_button(cx)),
-                )
+                // ONEIDE: Top-right Sign In button is removed.
                 .when(is_signing_in, |this| {
                     this.child(
                         Label::new("Signing in…")
@@ -1147,27 +1137,6 @@ impl TitleBar {
         }
     }
 
-    pub fn render_sign_in_button(&mut self, _: &mut Context<Self>) -> Button {
-        let client = self.client.clone();
-        let workspace = self.workspace.clone();
-        Button::new("sign_in", "Sign In")
-            // ONEIDE: Larger title bar labels.
-            .label_size(LabelSize::Large)
-            .tab_index(0isize)
-            .on_click(move |_, window, cx| {
-                let client = client.clone();
-                let workspace = workspace.clone();
-                window
-                    .spawn(cx, async move |mut cx| {
-                        client
-                            .sign_in_with_optional_connect(true, cx)
-                            .await
-                            .notify_workspace_async_err(workspace, &mut cx);
-                    })
-                    .detach();
-            })
-    }
-
     pub fn render_user_menu_button(&mut self, cx: &mut Context<Self>) -> impl Element {
         let show_update_button = self.update_version.read(cx).show_update_in_menu_bar();
 
@@ -1491,6 +1460,25 @@ mod tests {
         toggle_fullscreen(&workspace, cx);
         assert_eq!(chrome(&workspace, cx), Chrome::HIDDEN);
         assert!(window_tabs_mounted(cx));
+    }
+
+    #[gpui::test]
+    async fn test_sign_in_button_removed_and_user_menu_kept(cx: &mut TestAppContext) {
+        let (workspace, cx) = init_test(TitleBarVisibility::Always, cx).await;
+
+        cx.read(|cx| {
+            assert!(!TitleBarSettings::get_global(cx).show_sign_in);
+        });
+
+        cx.update_global::<SettingsStore, _>(|store, cx| {
+            store.update_user_settings(cx, |settings| {
+                settings.title_bar.get_or_insert_default().show_sign_in = Some(true);
+            });
+        });
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+
+        assert_eq!(chrome(&workspace, cx), Chrome::SHOWN);
     }
 
     #[derive(Debug, PartialEq)]

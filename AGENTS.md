@@ -10,6 +10,7 @@ Use **OneIDE** for the application and `oneide` for its CLI and URL scheme. OneI
 - The Terminal button reuses an existing shell across split panes and starts one when
   needed. Opening Git Graph does not start a shell.
 - Title bar labels and dock buttons are larger. On Linux, the title bar is at least 45 pixels tall.
+- The top-right Sign In button is removed from the title bar (along with its Settings UI toggle).
 - OneIDE removed the Collab panel, built-in calls, project and screen sharing, channel
   notes, contacts, and collaboration notifications.
 - OneIDE publishes its release assets to `jan-joseph/OneIDE`.
