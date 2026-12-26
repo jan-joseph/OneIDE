@@ -6,10 +6,10 @@ OneIDE is a code and writing editor tailored to my needs.
 
 ## Diff
 
-- 🟢 The Tools panel can hold terminal tabs and the Git Graph. You can also open the graph in an editor tab.
-- 🟢 The Terminal and Git Graph buttons switch to their respective tabs. Clicking the active button hides the dock and returns focus to the editor. Reopening it brings back the same tab.
-- 🟢 The Terminal button reuses an existing shell across split panes and starts one when needed. You can open the Git Graph without starting a shell.
+- 🟢 Moved the Git Graph button to the bottom bar; clicking it toggles Git Graph in an editor tab (closing the tab when already active, and disabled when no Git repository is active).
+- 🟢 The Terminal button reuses an existing shell across split panes and starts one when needed. Clicking the active Terminal button hides the dock and returns focus to the editor.
 - 🟢 Title bar labels and dock buttons are larger. On Linux, the title bar also has a minimum height of 45 pixels.
+- 🔴 Removed the Git Graph button from the Git panel.
 - 🔴 Removed the Collab panel and OneIDE’s built-in calls, project and screen sharing, channel notes, contacts, and collaboration notifications.
 - 🔴 Removed the top-right Sign In button from the title bar (along with its Settings UI toggle).
 

@@ -4,11 +4,11 @@ Use **OneIDE** for the application and `oneide` for its CLI and URL scheme. OneI
 
 # OneIDE-specific changes
 
-- The Tools dock hosts terminal tabs and Git Graph. Git Graph can also open in an editor tab.
-- The Terminal and Git Graph buttons select their respective tabs. Clicking the active
-  button hides the dock and focuses the editor. Reopening restores the same tab.
+- The Git Graph button lives in the bottom bar (removed from the Git panel), toggles
+  Git Graph in an editor tab (closing the tab when clicked while active), and is disabled
+  when no Git repository is active.
 - The Terminal button reuses an existing shell across split panes and starts one when
-  needed. Opening Git Graph does not start a shell.
+  needed. Clicking the active Terminal button hides the dock and focuses the editor.
 - Title bar labels and dock buttons are larger. On Linux, the title bar is at least 45 pixels tall.
 - The top-right Sign In button is removed from the title bar (along with its Settings UI toggle).
 - OneIDE removed the Collab panel, built-in calls, project and screen sharing, channel

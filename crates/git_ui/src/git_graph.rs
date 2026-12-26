@@ -48,8 +48,6 @@ use std::{
     time::{Duration, Instant},
 };
 use task::ResolvedTask;
-// ONEIDE: Tools dock integration for Git Graph.
-use terminal_view::terminal_panel::ToolsPanel;
 use zed_actions::{
     buffer_search,
     search::{SelectNextMatch, SelectPreviousMatch, ToggleCaseSensitive},
@@ -67,10 +65,8 @@ use ui::{
 };
 use util::{ResultExt, debug_panic};
 use workspace::{
-    ItemNavHistory, ModalView, Toast, Workspace,
-    dock::Panel as _,
+    ItemNavHistory, ModalView, Workspace,
     item::{Item, ItemEvent, TabTooltipContent},
-    notifications::NotificationId,
 };
 
 const COMMIT_CIRCLE_RADIUS: Pixels = px(4.5);
@@ -630,12 +626,9 @@ actions!(
     [
         /// Opens the Git Graph Tab.
         Open,
-        // ONEIDE: begin. Actions for opening and toggling Git Graph in the Tools dock.
-        /// Opens the Git Graph in the tools panel.
-        OpenInTerminalPanel,
-        /// Shows or hides the Git Graph in the tools panel.
-        ToggleInTerminalPanel,
-        // ONEIDE: end
+        // ONEIDE: Toggle the Git Graph editor tab from the bottom bar button.
+        /// Opens the Git Graph Tab, or closes it if already active.
+        Toggle,
         /// Focuses the search field.
         FocusSearch,
         /// Focuses the next git graph tab stop.
@@ -1132,17 +1125,6 @@ pub fn init(cx: &mut App) {
     workspace::register_serializable_item::<GitGraph>(cx);
 
     cx.observe_new(|workspace: &mut workspace::Workspace, _, _| {
-        // ONEIDE: begin. Toggle and open Git Graph inside the Tools dock.
-        workspace.register_action(open_in_terminal_panel);
-        workspace.register_action(|workspace, _: &ToggleInTerminalPanel, window, cx| {
-            if terminal_graph_is_visible(workspace, window, cx) {
-                workspace.close_panel::<ToolsPanel>(window, cx);
-                workspace.active_pane().focus_handle(cx).focus(window, cx);
-            } else {
-                open_in_terminal_panel(workspace, &OpenInTerminalPanel, window, cx);
-            }
-        });
-        // ONEIDE: end
         workspace.register_action_renderer(|div, workspace, window, cx| {
             div.when_some(
                 resolve_file_history_target(workspace, window, cx),
@@ -1200,6 +1182,68 @@ pub fn init(cx: &mut App) {
                                 .ok();
                         }
                     })
+                    // ONEIDE: begin. Toggle-close the active repository-wide Git Graph tab.
+                    .on_action({
+                        let workspace = workspace.clone();
+                        move |_: &Toggle, window, cx| {
+                            let workspace_handle = workspace.clone();
+                            workspace
+                                .update(cx, |workspace, cx| {
+                                    let Some(repo) =
+                                        workspace.project().read(cx).active_repository(cx)
+                                    else {
+                                        return;
+                                    };
+                                    let selected_repo_id = repo.read(cx).id;
+
+                                    if workspace.active_item_as::<GitGraph>(cx).is_some_and(
+                                        |graph| {
+                                            graph.read(cx).is_repository_graph_for(selected_repo_id)
+                                        },
+                                    ) {
+                                        let active_pane = workspace.active_pane().clone();
+                                        let close_task = active_pane.update(cx, |pane, cx| {
+                                            pane.close_active_item(
+                                                &workspace::CloseActiveItem {
+                                                    save_intent: Some(workspace::SaveIntent::Close),
+                                                    close_pinned: false,
+                                                },
+                                                window,
+                                                cx,
+                                            )
+                                        });
+                                        cx.spawn_in(window, async move |_, cx| {
+                                            close_task.await.log_err();
+                                            workspace_handle
+                                                .update_in(cx, |workspace, window, cx| {
+                                                    workspace
+                                                        .active_pane()
+                                                        .read(cx)
+                                                        .focus_handle(cx)
+                                                        .focus(window, cx);
+                                                })
+                                                .ok();
+                                        })
+                                        .detach();
+                                        return;
+                                    }
+
+                                    let git_store =
+                                        workspace.project().read(cx).git_store().clone();
+                                    open_or_reuse_graph(
+                                        workspace,
+                                        selected_repo_id,
+                                        git_store,
+                                        LogSource::All,
+                                        None,
+                                        window,
+                                        cx,
+                                    );
+                                })
+                                .ok();
+                        }
+                    })
+                    // ONEIDE: end
                     .on_action(move |action: &OpenAtCommit, window, cx| {
                         let sha = action.sha.clone();
                         workspace
@@ -1229,101 +1273,6 @@ pub fn init(cx: &mut App) {
     })
     .detach();
 }
-
-// ONEIDE: begin. Helpers to check and open Git Graph inside the Tools dock.
-pub(crate) fn terminal_graph_is_visible(workspace: &Workspace, window: &Window, cx: &App) -> bool {
-    let Some(panel) = workspace.panel::<ToolsPanel>(cx) else {
-        return false;
-    };
-    let position = panel.read(cx).position(window, cx);
-    let dock = workspace.dock_at_position(position).read(cx);
-    dock.visible_panel()
-        .is_some_and(|visible| visible.panel_id() == panel.entity_id())
-        && workspace.zoomed_item().is_none_or(|zoomed| {
-            zoomed
-                .upgrade()
-                .is_some_and(|view| view.entity_id() == panel.entity_id())
-        })
-        && panel
-            .read(cx)
-            .pane()
-            .and_then(|pane| pane.read(cx).active_item())
-            .is_some_and(|item| item.downcast::<GitGraph>().is_some())
-}
-
-fn open_in_terminal_panel(
-    workspace: &mut Workspace,
-    _: &OpenInTerminalPanel,
-    window: &mut Window,
-    cx: &mut Context<Workspace>,
-) {
-    let project = workspace.project().read(cx);
-    let Some(repository) = project.active_repository(cx) else {
-        workspace.show_toast(
-            Toast::new(
-                NotificationId::unique::<OpenInTerminalPanel>(),
-                "No active Git repository",
-            )
-            .autohide(),
-            cx,
-        );
-        return;
-    };
-    let repo_id = repository.read(cx).id;
-    let git_store = project.git_store().clone();
-    let Some(terminal_panel) = workspace.panel::<ToolsPanel>(cx) else {
-        workspace.show_toast(
-            Toast::new(
-                NotificationId::unique::<OpenInTerminalPanel>(),
-                "Tools panel is unavailable",
-            )
-            .autohide(),
-            cx,
-        );
-        return;
-    };
-    let terminal_panel = terminal_panel.read(cx);
-    let existing = terminal_panel.panes().into_iter().find_map(|pane| {
-        let index = pane.read(cx).items().position(|item| {
-            item.downcast::<GitGraph>().is_some_and(|graph| {
-                let graph = graph.read(cx);
-                graph.repo_id == repo_id && graph.log_source == LogSource::All
-            })
-        })?;
-        Some((pane.clone(), index))
-    });
-
-    let pane = if let Some((pane, index)) = existing {
-        pane.update(cx, |pane, cx| {
-            pane.activate_item(index, true, false, window, cx);
-        });
-        pane
-    } else {
-        let Some(pane) = terminal_panel.pane() else {
-            return;
-        };
-        let workspace_handle = workspace.weak_handle();
-        let graph = cx.new(|cx| {
-            GitGraph::new(
-                repo_id,
-                git_store,
-                workspace_handle,
-                Some(LogSource::All),
-                window,
-                cx,
-            )
-        });
-        pane.update(cx, |pane, cx| {
-            pane.add_item(Box::new(graph), true, false, None, window, cx);
-        });
-        pane
-    };
-
-    // Revealing an empty terminal panel would start a shell.
-    workspace.reveal_panel::<ToolsPanel>(window, cx);
-    pane.update(cx, |pane, cx| pane.focus_active_item(window, cx));
-}
-// ONEIDE: end
 
 /// Resolves a `git::FileHistory` target from a known project path (used by
 /// callers like `project_panel` that own a focused selection but cannot be
@@ -2835,6 +2784,11 @@ impl GitGraph {
             self.clear_selection();
             self.invalidate_state(cx);
         }
+    }
+
+    // ONEIDE: Match only the repository-wide graph for the given repository.
+    pub(crate) fn is_repository_graph_for(&self, repo_id: RepositoryId) -> bool {
+        self.repo_id == repo_id && self.log_source == LogSource::All
     }
 
     pub fn select_commit_by_sha(&mut self, sha: impl TryInto<Oid>, cx: &mut Context<Self>) {
@@ -5999,22 +5953,48 @@ mod tests {
         });
     }
 
-    // ONEIDE: Verify Git Graph opens and toggles in the Tools dock.
+    // ONEIDE: Verify the bottom bar Git Graph button opens and reuses a normal editor tab,
+    // disables without an active repository, and only highlights for the active repo's full graph.
     #[gpui::test]
-    async fn test_open_graph_in_terminal_panel(cx: &mut TestAppContext) {
+    async fn test_open_graph_from_bottom_bar_button(cx: &mut TestAppContext) {
+        use workspace::dock::Panel as _;
+
         cx.executor().allow_parking();
         init_test(cx);
-        cx.update(terminal_view::init);
-        cx.update(|cx| {
-            SettingsStore::update_global(cx, |store, cx| {
-                store.update_user_settings(cx, |settings| {
-                    settings.terminal.get_or_insert_default().show_count_badge = Some(true);
-                });
-            });
-        });
-        let fs = FakeFs::new(cx.executor());
-        fs.insert_tree(Path::new("/project"), json!({ ".git": {} }))
+
+        // Without an active Git repository, the companion button is disabled.
+        let empty_fs = FakeFs::new(cx.executor());
+        empty_fs
+            .insert_tree(Path::new("/plain"), json!({ "file.txt": "hello" }))
             .await;
+        let plain_project = Project::test(empty_fs, [Path::new("/plain")], cx).await;
+        let (plain_multi, plain_cx) = cx.add_window_view(|window, cx| {
+            workspace::MultiWorkspace::test_new(plain_project, window, cx)
+        });
+        let plain_workspace =
+            plain_multi.read_with(&*plain_cx, |multi, _| multi.workspace().clone());
+        let plain_git_panel = plain_workspace.update_in(plain_cx, |workspace, window, cx| {
+            let git_panel = crate::git_panel::GitPanel::new_test(workspace, window, cx);
+            workspace.add_panel(git_panel.clone(), window, cx);
+            git_panel
+        });
+        plain_cx.run_until_parked();
+        plain_cx.update(|window, cx| {
+            let button = plain_git_panel
+                .read(cx)
+                .companion_button(window, cx)
+                .expect("companion button is rendered");
+            assert!(button.disabled);
+            assert!(!button.selected);
+            assert_eq!(button.tooltip, "No active Git repository");
+        });
+
+        let fs = FakeFs::new(cx.executor());
+        fs.insert_tree(
+            Path::new("/project"),
+            json!({ ".git": {}, "file.txt": "hello" }),
+        )
+        .await;
         let project = Project::test(fs, [Path::new("/project")], cx).await;
         project
             .update(cx, |project, cx| project.git_scans_complete(cx))
@@ -6024,14 +6004,42 @@ mod tests {
         let (multi_workspace, cx) = cx
             .add_window_view(|window, cx| workspace::MultiWorkspace::test_new(project, window, cx));
         let workspace = multi_workspace.read_with(&*cx, |multi, _| multi.workspace().clone());
-        let terminal_panel = workspace.update_in(cx, |workspace, window, cx| {
+        let git_panel = workspace.update_in(cx, |workspace, window, cx| {
             let git_panel = crate::git_panel::GitPanel::new_test(workspace, window, cx);
-            workspace.add_panel(git_panel, window, cx);
-            let panel = cx.new(|cx| ToolsPanel::new(workspace, window, cx));
-            workspace.add_panel(panel.clone(), window, cx);
-            panel
+            workspace.add_panel(git_panel.clone(), window, cx);
+            git_panel
         });
         cx.run_until_parked();
+
+        // A file-history GitGraph tab should not mark the repository-wide button selected.
+        workspace.update_in(cx, |workspace, window, cx| {
+            let repo_id = workspace
+                .project()
+                .read(cx)
+                .active_repository(cx)
+                .unwrap()
+                .read(cx)
+                .id;
+            let git_store = workspace.project().read(cx).git_store().clone();
+            open_or_reuse_graph(
+                workspace,
+                repo_id,
+                git_store,
+                LogSource::Path(git::repository::RepoPath::new("file.txt").unwrap()),
+                None,
+                window,
+                cx,
+            );
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            let button = git_panel
+                .read(cx)
+                .companion_button(window, cx)
+                .expect("companion button is rendered");
+            assert!(!button.disabled);
+            assert!(!button.selected);
+        });
 
         let click = |cx: &mut gpui::VisualTestContext, selector| {
             let bounds = cx
@@ -6042,64 +6050,114 @@ mod tests {
         };
         click(cx, "ICON-GitGraph");
 
-        let docked_graph = terminal_panel.read_with(&*cx, |panel, cx| {
-            let pane = panel.pane().expect("terminal panel has an active pane");
-            let pane = pane.read(cx);
-            assert_eq!(pane.items_len(), 1);
-            pane.active_item()
-                .and_then(|item| item.downcast::<GitGraph>())
-                .expect("Git Graph is the active terminal panel tab")
+        let editor_graph = workspace.read_with(&*cx, |workspace, cx| {
+            assert!(!workspace.bottom_dock().read(cx).is_open());
+            assert_eq!(workspace.items_of_type::<GitGraph>(cx).count(), 2);
+            workspace
+                .active_item_as::<GitGraph>(cx)
+                .expect("Git Graph opens as an editor tab")
         });
+        cx.update(|window, cx| {
+            assert!(editor_graph.focus_handle(cx).contains_focused(window, cx));
+            let button = git_panel
+                .read(cx)
+                .companion_button(window, cx)
+                .expect("companion button is rendered");
+            assert!(!button.disabled);
+            assert!(button.selected);
+            assert_eq!(button.tooltip, "Close Git Graph");
+        });
+
+        // Switch back to the file-history tab; clicking the button reuses the full graph tab.
         workspace.update_in(cx, |workspace, window, cx| {
-            assert!(workspace.bottom_dock().read(cx).is_open());
-            assert_eq!(workspace.items_of_type::<GitGraph>(cx).count(), 0);
-            assert_eq!(terminal_panel.read(cx).icon_label(window, cx), None);
+            workspace.active_pane().update(cx, |pane, cx| {
+                pane.activate_item(0, true, true, window, cx);
+            });
+        });
+        cx.run_until_parked();
+        click(cx, "ICON-GitGraph");
+        workspace.read_with(&*cx, |workspace, cx| {
+            assert_eq!(workspace.items_of_type::<GitGraph>(cx).count(), 2);
+            assert_eq!(
+                workspace.active_item_as::<GitGraph>(cx),
+                Some(editor_graph.clone())
+            );
+        });
+
+        // Pinning the Git Graph tab protects it from being closed by the toggle button.
+        cx.dispatch_action(workspace::TogglePinTab);
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            let button = git_panel
+                .read(cx)
+                .companion_button(window, cx)
+                .expect("companion button is rendered");
+            assert!(button.selected);
+            assert_eq!(button.tooltip, "Git Graph (Pinned)");
         });
         click(cx, "ICON-GitGraph");
-        workspace.read_with(cx, |workspace, cx| {
-            assert!(!workspace.bottom_dock().read(cx).is_open())
+        workspace.read_with(&*cx, |workspace, cx| {
+            assert_eq!(workspace.items_of_type::<GitGraph>(cx).count(), 2);
+            assert_ne!(
+                workspace.active_item_as::<GitGraph>(cx),
+                Some(editor_graph.clone())
+            );
         });
-        click(cx, "ICON-TerminalAlt");
-        let pane = terminal_panel.read_with(cx, |panel, _| panel.pane().expect("active pane"));
-        let shell = pane.read_with(cx, |pane, _| {
-            pane.active_item()
-                .and_then(|item| item.downcast::<terminal_view::TerminalView>())
-                .expect("terminal button shows a shell")
-        });
+
+        // Re-activate and unpin the full Git Graph tab, then close it.
         click(cx, "ICON-GitGraph");
-        cx.update(|window, cx| assert!(docked_graph.focus_handle(cx).contains_focused(window, cx)));
-        click(cx, "ICON-TerminalAlt");
-        cx.update(|window, cx| assert!(shell.focus_handle(cx).contains_focused(window, cx)));
-        click(cx, "ICON-TerminalAlt");
+        workspace.read_with(&*cx, |workspace, cx| {
+            assert_eq!(
+                workspace.active_item_as::<GitGraph>(cx),
+                Some(editor_graph.clone())
+            );
+        });
+        cx.dispatch_action(workspace::TogglePinTab);
+        cx.run_until_parked();
+        click(cx, "ICON-GitGraph");
         workspace.update_in(cx, |workspace, window, cx| {
             assert!(!workspace.bottom_dock().read(cx).is_open());
+            assert_eq!(workspace.items_of_type::<GitGraph>(cx).count(), 1);
+            assert_ne!(workspace.active_item_as::<GitGraph>(cx), Some(editor_graph));
             assert!(
                 workspace
                     .active_pane()
+                    .read(cx)
                     .focus_handle(cx)
                     .contains_focused(window, cx)
             );
         });
-
-        cx.dispatch_action(Open);
-        cx.run_until_parked();
-        workspace.read_with(&*cx, |workspace, cx| {
-            let editor_graph = workspace
-                .active_item_as::<GitGraph>(cx)
-                .expect("Open activates a Git Graph editor tab");
-            assert_ne!(editor_graph, docked_graph);
+        cx.update(|window, cx| {
+            let button = git_panel
+                .read(cx)
+                .companion_button(window, cx)
+                .expect("companion button is rendered");
+            assert!(!button.disabled);
+            assert!(!button.selected);
+            assert_eq!(button.tooltip, "Open Git Graph");
         });
 
-        cx.dispatch_action(OpenInTerminalPanel);
-        cx.run_until_parked();
+        // Closing Git Graph when it is the only tab in a split pane removes that split
+        // and restores focus to the remaining pane.
+        click(cx, "ICON-GitGraph");
         workspace.update_in(cx, |workspace, window, cx| {
-            assert!(workspace.bottom_dock().read(cx).is_open());
-            assert!(docked_graph.focus_handle(cx).contains_focused(window, cx));
-            let pane = terminal_panel
-                .read(cx)
-                .pane()
-                .expect("terminal panel has an active pane");
-            assert_eq!(pane.read(cx).items_len(), 2);
+            let active_pane = workspace.active_pane().clone();
+            workspace.split_and_move(active_pane, workspace::SplitDirection::Right, window, cx);
+            assert_eq!(workspace.panes().len(), 2);
+            assert_eq!(workspace.active_pane().read(cx).items_len(), 1);
+        });
+        cx.run_until_parked();
+        click(cx, "ICON-GitGraph");
+        workspace.update_in(cx, |workspace, window, cx| {
+            assert_eq!(workspace.panes().len(), 1);
+            assert_eq!(workspace.items_of_type::<GitGraph>(cx).count(), 1);
+            assert!(
+                workspace
+                    .active_pane()
+                    .read(cx)
+                    .focus_handle(cx)
+                    .contains_focused(window, cx)
+            );
         });
     }
 

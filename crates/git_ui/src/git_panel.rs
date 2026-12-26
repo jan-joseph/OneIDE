@@ -7645,46 +7645,29 @@ impl GitPanel {
                         }),
                 )
                 .child(
-                    h_flex()
-                        .gap_0p5()
-                        .when(commit.has_parent, |this| {
-                            let has_unstaged = self.has_unstaged_changes();
-                            this.child(
-                                IconButton::new("undo", IconName::Undo)
-                                    .icon_size(IconSize::Small)
-                                    .tooltip(move |_window, cx| {
-                                        Tooltip::with_meta(
-                                            "Uncommit",
-                                            Some(&git::Uncommit),
-                                            if has_unstaged {
-                                                "git reset HEAD^ --soft"
-                                            } else {
-                                                "git reset HEAD^"
-                                            },
-                                            cx,
-                                        )
-                                    })
-                                    .on_click(
-                                        cx.listener(|this, _, window, cx| {
-                                            this.uncommit(window, cx)
-                                        }),
-                                    ),
-                            )
-                        })
-                        .child(
-                            IconButton::new("git-graph-button", IconName::GitGraph)
+                    h_flex().gap_0p5().when(commit.has_parent, |this| {
+                        let has_unstaged = self.has_unstaged_changes();
+                        this.child(
+                            IconButton::new("undo", IconName::Undo)
                                 .icon_size(IconSize::Small)
-                                .tooltip(|_window, cx| {
-                                    Tooltip::for_action(
-                                        "Open Git Graph",
-                                        &crate::git_graph::Open,
+                                .tooltip(move |_window, cx| {
+                                    Tooltip::with_meta(
+                                        "Uncommit",
+                                        Some(&git::Uncommit),
+                                        if has_unstaged {
+                                            "git reset HEAD^ --soft"
+                                        } else {
+                                            "git reset HEAD^"
+                                        },
                                         cx,
                                     )
                                 })
-                                .on_click(|_, window, cx| {
-                                    window.dispatch_action(crate::git_graph::Open.boxed_clone(), cx)
-                                }),
-                        ),
+                                .on_click(
+                                    cx.listener(|this, _, window, cx| this.uncommit(window, cx)),
+                                ),
+                        )
+                    }),
+                    // ONEIDE: Git Graph button is maintained only in the bottom bar.
                 ),
         )
     }
@@ -10226,21 +10209,46 @@ impl Panel for GitPanel {
     // ONEIDE: Expose Git Graph as a companion button in the dock.
     fn companion_button(
         &self,
-        window: &Window,
+        _window: &Window,
         cx: &App,
     ) -> Option<workspace::dock::PanelButtonAction> {
-        let selected = self.workspace.upgrade().is_some_and(|workspace| {
-            crate::git_graph::terminal_graph_is_visible(workspace.read(cx), window, cx)
+        let workspace = self.workspace.upgrade();
+        let active_repo_id = workspace.as_ref().and_then(|workspace| {
+            workspace
+                .read(cx)
+                .project()
+                .read(cx)
+                .active_repository(cx)
+                .map(|repo| repo.read(cx).id)
         });
+        let selected = active_repo_id.is_some_and(|repo_id| {
+            workspace.as_ref().is_some_and(|workspace| {
+                workspace
+                    .read(cx)
+                    .active_item_as::<crate::git_graph::GitGraph>(cx)
+                    .is_some_and(|graph| graph.read(cx).is_repository_graph_for(repo_id))
+            })
+        });
+        let active_graph_is_pinned = selected
+            && workspace.as_ref().is_some_and(|workspace| {
+                let pane = workspace.read(cx).active_pane().read(cx);
+                pane.is_tab_pinned(pane.active_item_index())
+            });
+        let disabled = active_repo_id.is_none();
         Some(workspace::dock::PanelButtonAction {
             selected,
+            disabled,
             icon: ui::IconName::GitGraph,
-            tooltip: if selected {
-                "Hide Git Graph"
+            tooltip: if disabled {
+                "No active Git repository"
+            } else if active_graph_is_pinned {
+                "Git Graph (Pinned)"
+            } else if selected {
+                "Close Git Graph"
             } else {
-                "Open Git Graph in Tools Panel"
+                "Open Git Graph"
             },
-            action: Box::new(crate::git_graph::ToggleInTerminalPanel),
+            action: Box::new(crate::git_graph::Toggle),
         })
     }
 

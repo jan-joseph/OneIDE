@@ -2778,7 +2778,8 @@ impl Pane {
         });
     }
 
-    fn is_tab_pinned(&self, ix: usize) -> bool {
+    // ONEIDE: Expose pinned state so the bottom bar Git Graph tooltip reflects pinned tabs.
+    pub fn is_tab_pinned(&self, ix: usize) -> bool {
         self.pinned_tab_count > ix
     }
 

@@ -33,9 +33,10 @@ pub enum PanelEvent {
 
 pub use proto::PanelId;
 
-// ONEIDE: Companion dock button descriptor (used for Git Graph in the Tools dock).
+// ONEIDE: Companion dock button descriptor (used for Git Graph).
 pub struct PanelButtonAction {
     pub selected: bool,
+    pub disabled: bool,
     pub icon: ui::IconName,
     pub tooltip: &'static str,
     pub action: Box<dyn Action>,
@@ -1485,12 +1486,17 @@ impl Render for PanelButtons {
                         button.tooltip,
                     )
                     .toggle_state(button.selected)
+                    .disabled(button.disabled)
                     .on_click(move |_, window, cx| {
                         window.focus(&focus_handle, cx);
                         window.dispatch_action(action.boxed_clone(), cx);
                     })
-                    .tooltip(move |_, cx| {
-                        Tooltip::for_action(button.tooltip, button.action.as_ref(), cx)
+                    .tooltip(move |window, cx| {
+                        if button.disabled {
+                            Tooltip::text(button.tooltip)(window, cx)
+                        } else {
+                            Tooltip::for_action(button.tooltip, button.action.as_ref(), cx)
+                        }
                     })
                     .into_any_element()
                 });
@@ -1664,9 +1670,10 @@ impl StatusItemView for PanelButtons {
         &mut self,
         _active_pane_item: Option<&dyn crate::ItemHandle>,
         _window: &mut Window,
-        _cx: &mut Context<Self>,
+        cx: &mut Context<Self>,
     ) {
-        // Nothing to do, panel buttons don't depend on the active center item
+        // ONEIDE: Re-render companion buttons whose selected state tracks the active center item.
+        cx.notify();
     }
 
     fn hide_setting(&self, _: &App) -> Option<HideStatusItem> {
