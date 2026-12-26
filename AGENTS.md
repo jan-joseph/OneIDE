@@ -27,6 +27,7 @@ Use **OneIDE** for the application and `oneide` for its CLI and URL scheme. OneI
 | Local graph: the notes linked to and from the active note, in a split that follows it (Document → Show Local Graph). Links are read from disk and resolved with live preview's `WikilinkTarget`, so a wikilink is drawn to the note that clicking it opens (markdown-link paths are matched as written, without the filesystem's case folding) | `crates/note_graph/`, `crates/markdown_live_preview/src/markdown_live_preview.rs` (`WikilinkTarget`), `crates/zed/src/main.rs` (`init`) |
 | Concealment + highlight hooks live preview needs | `crates/editor/src/display_map.rs`, `display_map/fold_map.rs`, `fold.rs`, `crates/editor/src/selections_collection.rs` |
 | Native per-line typography and visual row geometry | `crates/editor/src/display_map.rs`, `crates/editor/src/display_map/wrap_map.rs`, `crates/editor/src/editor.rs`, `crates/editor/src/element.rs`, `crates/editor/src/element/header.rs` (sticky scroll keeps base typography), `crates/editor/src/scroll.rs`, `crates/editor/src/scroll/autoscroll.rs`, `crates/terminal_view/src/terminal_element.rs` |
+| Inline code in its own font (`markdown_preview.code_font_family`) within a line of prose: the ranges under `HighlightKey::Font(family)` are drawn in that family, and soft wrap measures them in it. It lives in the editor because GPUI's `HighlightStyle` cannot name a font and GPUI is a separate repository (see "GPUI is a git dependency"). `test_inline_code_is_drawn_and_wrapped_in_the_code_font` fails if a merge drops either half | `crates/editor/src/display_map.rs` (`HighlightKey::Font`, `chunk_text_style`, `refresh_wrap_font_highlight`), `display_map/custom_highlights.rs`, `display_map/fold_map.rs` and `display_map/wrap_map.rs`, `crates/editor/src/editor.rs`, `crates/editor/src/element.rs`, `crates/language/src/buffer.rs` (`Chunk::font_family`) |
 | Native heading search reveal and Vim integration regressions | `crates/editor/src/editor.rs` (`selection_is_from_search`), `crates/vim/src/test.rs`, `crates/vim/src/test/native_markdown.rs`, `crates/vim/Cargo.toml` (test-only live-preview dependency) |
 | Optional plain block quote geometry | `crates/markdown/src/markdown.rs` (style overrides preserve shared renderer defaults) |
 | Editable preview navigation | `crates/editor/src/editor.rs` (`RowMotion`, `Addon::blocks_to_reveal_before`; the logic lives in the addon), `crates/vim/src/motion.rs`, `crates/vim/src/vim.rs` (Vim motions bypass editor actions) |
@@ -42,6 +43,7 @@ Use **OneIDE** for the application and `oneide` for its CLI and URL scheme. OneI
 | Vertical scrollbar for the notebook cell list | `crates/repl/src/notebook/notebook_ui.rs` (`cell_list` and `measure_all()` in `new`) |
 | In-app updates from GitHub releases (see "Cutting a release") | `crates/oneide_update/`, `crates/auto_update/src/auto_update.rs` (`init`, `get_release_asset`, `release_notes_url`, the macOS and Linux installers), `crates/auto_update_ui/src/auto_update_ui.rs` (app name), `crates/release_channel/src/lib.rs` (`poll_for_updates`) |
 | Files changed on disk while open: autosave looks at the file before writing, a notification offers Reload from Disk or Overwrite when there are unsaved edits, and notebooks follow their file (upstream's never noticed a change, and were dirty from the moment they opened, so closing one overwrote it) | `crates/oneide_disk_changes/`, `crates/editor/src/items.rs` (`save`), `crates/repl/src/notebook/notebook_ui/disk_sync.rs`, `crates/repl/src/notebook/notebook_ui.rs` (tagged hunks), `crates/repl/src/notebook/cell.rs` (`CodeCell::new`), `crates/repl/Cargo.toml` |
+| Open Recent File: the files opened lately in any window, with Clear Recent Files in the palette (#243, adapted from Zeo). Its list is a database domain of its own, since Zed's `recent_navigation_history` is per workspace | `crates/oneide_recent_files/`, `crates/zed/src/main.rs` (`init`), `crates/zed/src/zed/app_menus.rs` (menu entries) |
 | Crash recovery: panic logging and quarantining the file blamed for a launch crash (see "Crash recovery") | `crates/oneide_recovery/`, `crates/zed/src/main.rs` (panic hook, init), `crates/editor/src/items.rs` (skip on restore), `crates/markdown_live_preview/src/markdown_live_preview.rs` (`register_editor`) |
 | Auto sync with a git remote, SoloMD-style: commit, pull (merge) and push a few seconds after changes, pull every 5 minutes; opted into per repository with `oneide.autosync` in its `.git/config` (Document → Sync). Turn On always targets the opened folder; a plain folder is connected through GitHub's device flow (set the public client ID in `ONEIDE_GITHUB_CLIENT_ID` at build time), which creates the private repository. Timings are the `auto_sync` settings (`sync_delay_seconds`, `pull_interval_minutes`), shown on the settings window's OneIDE page, which is where a fork setting that needs UI goes | `crates/oneide_sync/` (`oneide_sync.rs`, `connect.rs`, `github.rs`), `crates/zed/src/main.rs` (`init`), `crates/zed/src/zed/app_menus/document_menu.rs`, `crates/settings_ui/src/oneide_page.rs`, `crates/settings_ui/src/settings_ui.rs` and `page_data.rs` (one tagged line each) |
 | Own config and data folders, separate from Zed's (`APP_NAME = "OneIDE"`, binary still `zed`): one-time copy of an existing user's state, Import from Zed, keychain credentials in shipped builds (see "Own folders") | `crates/oneide_migration/`, `crates/paths/src/paths.rs` (`APP_NAME`), `crates/zed/src/main.rs` (assert removed, two calls), `crates/onboarding/src/basics_page.rs` and `Cargo.toml` (Zed import button) |
@@ -177,6 +179,7 @@ merge chasing them:
 | `project_panel project_panel_tests::test_focus_follows_mouse_into_blank_area`, `zed tests::test_open_paths_action` | The fork docks the project panel left (`project_panel.dock` in `assets/settings/default.json`, #146). The first test hovers where the right dock would be, and the second asserts the right dock is open. Setting that default back to `"right"` makes both pass (the second also needs `"autosave": "off"`). |
 | `client telemetry::tests::test_telemetry_flush_on_flush_interval`, `test_telemetry_flush_on_max_queue_size`, `test_report_remote_event_tags_origin` | The fork turns Zed's telemetry off (`telemetry.metrics` and `telemetry.diagnostics` in `assets/settings/default.json`), and these tests load the shipped defaults, so no event is ever queued. Setting `"metrics": true` there makes all three pass. |
 | `zed tests::test_action_namespaces` | The test pins the exact set of action namespaces, and the fork adds `pdf_viewer`, `typeset_preview`, `json_canvas`, `note_graph`, and `auto_sync`. |
+| `language syntax_map::syntax_map_tests::test_markdown_injections_with_same_start_and_different_ends` | The fork drops the `latex` injection from `crates/grammars/src/markdown-inline/injections.scm` (#2), because live preview renders math itself, and the test expects that injection's layer. |
 | `collab db_tests::*_postgres` (14) | Need a local Postgres; CI provisions one. |
 
 Anything *else* that fails is worth investigating. Before blaming the merge, check whether
@@ -188,6 +191,15 @@ and sent a later session looking in the wrong place.
 Conflicts recur in the same handful of registration points (`Cargo.toml` members and paths,
 `crates/zed/src/main.rs` init calls, `crates/zed/src/zed.rs` toolbar block,
 `quick_action_bar/preview.rs`). With `git rerere`, a recorded resolution can be reused when enabled.
+
+### GPUI is a git dependency
+
+GPUI, `sum_tree`, `http_client`, `refineable`, `scheduler` and related crates now
+come from [zed-industries/gpui](https://github.com/zed-industries/gpui) at the
+revision pinned in the root `Cargo.toml`. Only `gpui_tokio` remains in `crates/`.
+A revision bump can change these APIs without showing the source changes in
+the merge diff. Keep fork behavior in the editor or OneIDE code, such as the
+unbundled macOS menu name in `crates/zed/src/oneide_macos.rs`.
 
 # Contributing fixes upstream
 
@@ -648,7 +660,6 @@ When an agent opens or updates a pull request, it must:
 - Use one bullet under `Release Notes:`:
   - `- Added ...`, `- Fixed ...`, or `- Improved ...` for user-facing changes, or
   - `- N/A` for docs-only and other non-user-facing changes.
-- Changes to `gpui` (including its benchmark and test harnesses) must have a bullet prefixed with `[GPUI]` describing the improvement even when nothing is user-facing in Zed itself, since GPUI is consumed as a library (CI enforces this), for example `- [GPUI] Improved benchmarks to report retired CPU instructions alongside wall time on Linux`.
 - Format release notes exactly with a blank line after the heading, for example:
 
 ```

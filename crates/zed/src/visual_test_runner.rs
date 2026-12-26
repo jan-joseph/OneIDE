@@ -93,6 +93,9 @@ fn main() {
 
 // All macOS-specific imports grouped together
 #[cfg(target_os = "macos")]
+mod screenshot;
+
+#[cfg(target_os = "macos")]
 use {
     acp_thread::{AgentConnection, StubAgentConnection},
     agent_client_protocol::v2::schema as acp_v2,
@@ -130,6 +133,12 @@ fn open_visual_window<V: Render + 'static>(
     options: WindowOptions,
     build_root_view: impl FnOnce(&mut gpui::Window, &mut App) -> Entity<V> + 'static,
 ) -> Result<WindowHandle<V>> {
+    // ONEIDE: GPUI now treats window bounds as the outer frame. Keep the full
+    // requested size for the rendered content in these offscreen fixtures.
+    let options = WindowOptions {
+        titlebar: None,
+        ..options
+    };
     let task = cx.update(|cx| cx.open_window(options, build_root_view));
     cx.run_until_parked();
     task.now_or_never()
@@ -212,7 +221,6 @@ fn run_visual_tests(project_path: PathBuf, update_baseline: bool) -> Result<()> 
             },
             wrap_div_with_search_actions: search::buffer_search::register_pane_search_actions,
         });
-        let prompt_builder = prompt_store::PromptBuilder::load(app_state.fs.clone(), false, cx);
         language_model::init(cx);
         client::RefreshLlmTokenListener::register(
             app_state.client.clone(),
@@ -228,7 +236,6 @@ fn run_visual_tests(project_path: PathBuf, update_baseline: bool) -> Result<()> 
         );
         agent_ui::init(
             app_state.fs.clone(),
-            prompt_builder,
             app_state.languages.clone(),
             true,
             false,
@@ -792,7 +799,7 @@ fn run_visual_test(
     cx.run_until_parked();
 
     // Capture the screenshot using direct texture capture
-    let screenshot = cx.capture_screenshot(window)?;
+    let screenshot = screenshot::capture(window, cx)?;
 
     // Get paths
     let baseline_path = get_baseline_path(test_name);
@@ -2494,19 +2501,21 @@ fn run_tool_permissions_visual_tests(
         cx.run_until_parked();
     }
 
-    // Find the settings window - it should be the newest window (last in the list)
-    let all_windows = cx.update(|cx| cx.windows());
-    let settings_window = all_windows.last().copied().context("No windows found")?;
+    // ONEIDE: GPUI does not guarantee that the last window is the settings window.
+    let settings_window_handle = cx
+        .update(|cx| {
+            cx.windows()
+                .into_iter()
+                .find_map(|window| window.downcast::<settings_ui::SettingsWindow>())
+        })
+        .context("Settings window not found")?;
+    let settings_window = settings_window_handle.into();
 
     let output_dir = std::env::var("VISUAL_TEST_OUTPUT_DIR")
         .unwrap_or_else(|_| "target/visual_tests".to_string());
     std::fs::create_dir_all(&output_dir).log_err();
 
     // Navigate to the tool permissions sub-page using the public API
-    let settings_window_handle = settings_window
-        .downcast::<settings_ui::SettingsWindow>()
-        .context("Failed to downcast to SettingsWindow")?;
-
     settings_window_handle
         .update(cx, |settings_window, window, cx| {
             settings_window.navigate_to_sub_page("agent.tool_permissions", window, cx);
@@ -2590,7 +2599,7 @@ fn run_tool_permissions_visual_tests(
     let tool_config_output_path =
         PathBuf::from(&output_dir).join("tool_permissions_test_rules.png");
 
-    if let Ok(screenshot) = cx.capture_screenshot(settings_window) {
+    if let Ok(screenshot) = screenshot::capture(settings_window, cx) {
         screenshot.save(&tool_config_output_path).log_err();
         println!(
             "Screenshot (test rules) saved to: {}",

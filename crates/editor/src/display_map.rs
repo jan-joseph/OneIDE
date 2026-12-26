@@ -168,11 +168,14 @@ pub enum HighlightKey {
     DocumentHighlightWrite,
     EditPredictionHighlight,
     Editor,
+    // SUZURI: Draws its ranges in this font family, and wraps them at that
+    // font's width. The highlight's style is ignored. GPUI's `HighlightStyle`
+    // cannot name a font, and it lives in a repository of its own.
+    Font(&'static str),
     HighlightOnYank,
     HighlightsTreeView(usize),
     HoverState,
     HoveredLinkState,
-    InlineAssist,
     InputComposition,
     MarkdownLivePreview(usize),
     MatchingBracket,
@@ -1239,6 +1242,41 @@ impl DisplayMap {
         self.refresh_wrap_line_font_scales(cx);
     }
 
+    // SUZURI: Text under `HighlightKey::Font` must wrap at the width it is
+    // painted with. Call after the highlight under `key` is set or cleared.
+    pub fn refresh_wrap_font_highlight(&mut self, key: HighlightKey, cx: &mut Context<Self>) {
+        if !matches!(key, HighlightKey::Font(_)) {
+            return;
+        }
+        let entry = self.text_highlights.get(&key).cloned();
+        let current = self.wrap_map.read(cx).font_highlights();
+        match (&entry, current.get(&key)) {
+            (None, None) => return,
+            (Some(entry), Some(current)) => {
+                // Live preview hands over new anchors on every edit, and a
+                // rewrap covers the whole buffer, so compare what they resolve to.
+                let snapshot = self.buffer.read(cx).snapshot(cx);
+                if current.1.len() == entry.1.len()
+                    && current.1.iter().zip(&entry.1).all(|(left, right)| {
+                        left == right || left.to_offset(&snapshot) == right.to_offset(&snapshot)
+                    })
+                {
+                    return;
+                }
+            }
+            _ => {}
+        }
+        let mut highlights = current.as_ref().clone();
+        match entry {
+            Some(entry) => highlights.insert(key, entry),
+            None => highlights.remove(&key),
+        };
+        let _ = self.sync_through_wrap(cx);
+        self.wrap_map.update(cx, |map, cx| {
+            map.set_font_highlights(Arc::new(highlights), cx)
+        });
+    }
+
     pub fn refresh_wrap_line_font_scales(&mut self, cx: &mut Context<Self>) {
         let snapshot = self.buffer.read(cx).snapshot(cx);
         let tab_snapshot = self.wrap_map.read(cx).tab_snapshot().clone();
@@ -1519,10 +1557,28 @@ pub enum ChunkReplacement {
 pub struct HighlightedChunk<'a> {
     pub text: &'a str,
     pub style: Option<HighlightStyle>,
+    // SUZURI: See `HighlightKey::Font`.
+    pub(crate) font_family: Option<&'static str>,
     pub(crate) diagnostic_underline_severity: Option<lsp::DiagnosticSeverity>,
     pub is_tab: bool,
     pub is_inlay: bool,
     pub replacement: Option<ChunkReplacement>,
+}
+
+// SUZURI: The style a `HighlightedChunk` is shaped in. See `HighlightKey::Font`.
+pub(crate) fn chunk_text_style<'a>(
+    base: &'a gpui::TextStyle,
+    style: Option<HighlightStyle>,
+    font_family: Option<&'static str>,
+) -> Cow<'a, gpui::TextStyle> {
+    let mut text_style = match style {
+        Some(style) => Cow::Owned(base.clone().highlight(style)),
+        None => Cow::Borrowed(base),
+    };
+    if let Some(font_family) = font_family {
+        text_style.to_mut().font_family = SharedString::new_static(font_family);
+    }
+    text_style
 }
 
 impl<'a> HighlightedChunk<'a> {
@@ -1533,6 +1589,7 @@ impl<'a> HighlightedChunk<'a> {
     ) -> impl Iterator<Item = Self> + 'a {
         let mut text = self.text;
         let style = self.style;
+        let font_family = self.font_family;
         let diagnostic_underline_severity = self.diagnostic_underline_severity;
         let is_tab = self.is_tab;
         let renderer = self.replacement;
@@ -1557,6 +1614,7 @@ impl<'a> HighlightedChunk<'a> {
                         return Some(HighlightedChunk {
                             text: prefix,
                             style,
+                            font_family,
                             diagnostic_underline_severity,
                             is_tab,
                             is_inlay,
@@ -1582,6 +1640,7 @@ impl<'a> HighlightedChunk<'a> {
                     return Some(HighlightedChunk {
                         text: invisible_text,
                         style: Some(invisible_style),
+                        font_family,
                         diagnostic_underline_severity: None,
                         is_tab: false,
                         is_inlay,
@@ -1599,6 +1658,7 @@ impl<'a> HighlightedChunk<'a> {
             Some(HighlightedChunk {
                 text: remainder,
                 style,
+                font_family,
                 diagnostic_underline_severity,
                 is_tab,
                 is_inlay,
@@ -2285,6 +2345,7 @@ impl DisplaySnapshot {
                 HighlightedChunk {
                     text: chunk.text,
                     style,
+                    font_family: chunk.font_family,
                     diagnostic_underline_severity: diagnostic_severity,
                     is_tab: chunk.is_tab,
                     is_inlay: chunk.is_inlay,
@@ -2374,11 +2435,8 @@ impl DisplaySnapshot {
         ) {
             line.push_str(chunk.text);
 
-            let text_style = if let Some(style) = chunk.style {
-                Cow::Owned(editor_style.text.clone().highlight(style))
-            } else {
-                Cow::Borrowed(&editor_style.text)
-            };
+            // SUZURI: See `HighlightKey::Font`.
+            let text_style = chunk_text_style(&editor_style.text, chunk.style, chunk.font_family);
 
             runs.push(text_style.to_run(chunk.text.len()))
         }
@@ -2525,6 +2583,17 @@ impl DisplaySnapshot {
         self.block_snapshot
             .blocks_in_range(BlockRow(rows.start.0)..BlockRow(rows.end.0))
             .map(|(row, block)| (DisplayRow(row.0), block))
+    }
+
+    pub(crate) fn folded_buffer_row_count(
+        &self,
+        rows: Range<DisplayRow>,
+        count_wrapped_lines: bool,
+    ) -> u32 {
+        self.block_snapshot.folded_buffer_row_count(
+            BlockRow(rows.start.0)..BlockRow(rows.end.0),
+            count_wrapped_lines,
+        )
     }
 
     pub fn sticky_header_excerpt(&self, row: f64) -> Option<StickyHeaderExcerpt<'_>> {
@@ -3891,6 +3960,54 @@ pub mod tests {
                 "point {point:?}"
             );
         }
+    }
+
+    #[gpui::test]
+    fn test_soft_wrap_with_unmeasured_fold_placeholder(cx: &mut App) {
+        init_test(cx, &|_| {});
+
+        let collapsed_text = "one two three four five";
+        let buffer = MultiBuffer::build_simple("# heading\nbody\nafter", cx);
+        let map = cx.new(|cx| {
+            DisplayMap::new(
+                buffer,
+                font("Helvetica"),
+                px(12.0),
+                Some(px(96.)),
+                1,
+                1,
+                FoldPlaceholder::test(),
+                DiagnosticSeverity::Warning,
+                cx,
+            )
+        });
+
+        // The placeholder has no measured width until the editor lays it out,
+        // which only happens after the fold has been soft wrapped once.
+        let snapshot = map.update(cx, |map, cx| {
+            map.fold(
+                vec![Crease::simple(
+                    MultiBufferPoint::new(0, 9)..MultiBufferPoint::new(1, 4),
+                    FoldPlaceholder {
+                        constrain_width: false,
+                        collapsed_text: Some(collapsed_text.into()),
+                        ..FoldPlaceholder::test()
+                    },
+                )],
+                cx,
+            );
+            map.snapshot(cx)
+        });
+
+        let display_text = snapshot.text_chunks(DisplayRow(0)).collect::<String>();
+        assert!(
+            display_text.contains(collapsed_text),
+            "soft wrap split the fold placeholder: {display_text:?}"
+        );
+        assert_eq!(
+            display_text.replace('\n', ""),
+            format!("# heading{collapsed_text}after")
+        );
     }
 
     #[gpui::test]
@@ -5392,6 +5509,7 @@ pub mod tests {
             let chunks = HighlightedChunk {
                 text,
                 style: None,
+                font_family: None,
                 diagnostic_underline_severity: None,
                 is_tab: false,
                 is_inlay: false,
@@ -5411,6 +5529,7 @@ pub mod tests {
         let chunks = HighlightedChunk {
             text: "\u{200b}",
             style: None,
+            font_family: None,
             diagnostic_underline_severity: None,
             is_tab: false,
             is_inlay: false,
@@ -5434,6 +5553,7 @@ pub mod tests {
         let chunk = HighlightedChunk {
             text: pilot_emoji,
             style: None,
+            font_family: None,
             diagnostic_underline_severity: None,
             is_tab: false,
             is_inlay: false,
