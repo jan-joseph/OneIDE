@@ -3,3 +3,6 @@
 
 # Ensure the WSL script always has LF line endings, even on Windows
 crates/zed/resources/windows/zed.sh text eol=lf
+
+# ONEIDE: Check out the Windows CLI launcher with native batch line endings.
+crates/zed/resources/windows/oneide.cmd text eol=crlf
