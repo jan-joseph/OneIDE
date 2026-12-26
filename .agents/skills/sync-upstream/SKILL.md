@@ -1,6 +1,6 @@
 ---
 name: sync-upstream
-description: Check how far OneIDE is behind harrywang/suzuri, or merge Suzuri changes into OneIDE and prepare a sync PR.
+description: Check how far OneIDE is behind harrywang/suzuri, or merge Suzuri changes into OneIDE on a new branch and push it for the user to open a PR.
 ---
 
 # Sync OneIDE with Suzuri
@@ -28,7 +28,7 @@ Exit status 1 reports conflicts. Report the incoming commits and affected areas.
 
 ## 2. Merge on a branch
 
-Start from the fetched OneIDE main in a clean worktree. If the current checkout contains local work, use a separate worktree for the sync.
+Create a new sync branch from the fetched OneIDE main in a clean worktree. If the current checkout contains local work, use a separate worktree for the sync.
 
 ```sh
 git switch -c "merge-suzuri-$(date +%Y-%m-%d)" origin/main
@@ -145,18 +145,20 @@ expands it unquoted, so a name with spaces word-splits and codesign dies mid-scr
 of the pinned livekit revision. Wrap long builds with `&& echo OK || echo FAILED` — a
 trailing `; echo $?` hides failure.
 
-## 6. Open a pull request
+## 6. Push the new sync branch
 
-Push the sync branch to OneIDE and open the PR against OneIDE's main branch:
+Push only the branch created in step 2. Do not open a pull request. The user
+will create it manually.
 
 ```sh
 sync_branch=$(git branch --show-current)
 git push -u origin "$sync_branch"
-gh pr create --repo jan-joseph/OneIDE --base main --head "$sync_branch" \
-  --title "Merge Suzuri main into OneIDE" --body-file <body.md>
 ```
 
-Include the Suzuri commit, incoming commit count, conflict resolutions, and verification results. Request **Create a merge commit** so OneIDE's main retains the Suzuri commit as an ancestor for the next sync. Follow the release notes format in `AGENTS.md`. If OneIDE's main advances during review, fetch and merge `origin/main` into the sync branch to preserve that history.
+Report the pushed branch, Suzuri commit, incoming commit count, conflict
+resolutions, and verification results. Remind the user to choose **Create a
+merge commit** so OneIDE's main retains the Suzuri commit as an ancestor for
+the next sync. Follow the release notes format in `AGENTS.md`.
 
 Offer a release tag (`oneide-vX.Y.Z`) only if the user wants the merge shipped — tagging
 triggers the full signed-and-notarized build, which takes hours on hosted runners.
