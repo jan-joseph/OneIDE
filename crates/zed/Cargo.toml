@@ -2,7 +2,7 @@
 description = "The fast, collaborative code editor."
 edition.workspace = true
 name = "zed"
-version = "1.33.0"
+version = "1.35.0"
 publish.workspace = true
 license = "GPL-3.0-or-later"
 default-run = "zed"
@@ -16,7 +16,6 @@ tracy = ["ztracing/tracy"]
 track-project-leak = ["gpui/leak-detection"]
 test-support = [
     "gpui/test-support",
-    "gpui_platform/screen-capture",
     "dep:image",
     "workspace/test-support",
     "project/test-support",
@@ -29,7 +28,6 @@ test-support = [
 ]
 visual-tests = [
     "gpui/test-support",
-    "gpui_platform/screen-capture",
     "gpui_platform/test-support",
     "dep:image",
     "dep:tempfile",
@@ -185,7 +183,6 @@ project.workspace = true
 project_panel.workspace = true
 project_symbols.workspace = true
 project_bookmarks.workspace = true
-prompt_store.workspace = true
 proto.workspace = true
 recent_projects.workspace = true
 release_channel.workspace = true
@@ -209,6 +206,7 @@ snippets_ui.workspace = true
 # ONEIDE: begin. Fork-owned OneIDE crates.
 oneide_disk_changes.workspace = true
 oneide_migration.workspace = true
+oneide_recent_files.workspace = true
 oneide_recovery.workspace = true
 oneide_sync.workspace = true
 oneide_update.workspace = true
@@ -249,12 +247,15 @@ zlog_settings.workspace = true
 ztracing.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
+# ONEIDE: begin. Set the unbundled app's menu bar name.
+core-foundation.workspace = true
+objc2-foundation.workspace = true
+# ONEIDE: end
 nix = { workspace = true, features = ["user"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 etw_tracing.workspace = true
 windows = { workspace = true, features = ["Win32_System_Console", "Win32_System_Pipes"] }
-gpui = { workspace = true, features = ["profiler", "windows-manifest"] }
 
 [target.'cfg(target_os = "windows")'.build-dependencies]
 windows_resources.workspace = true

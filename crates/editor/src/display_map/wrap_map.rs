@@ -1,7 +1,7 @@
 use super::{
-    Highlights,
+    Highlights, TextHighlights,
     dimensions::RowDelta,
-    fold_map::{Chunk, FoldRows},
+    fold_map::{Chunk, ChunkRendererId, FoldRows},
     invisibles::{is_invisible, is_standalone_grapheme, replacement},
     tab_map::{self, TabEdit, TabPoint, TabSnapshot},
 };
@@ -25,6 +25,7 @@ use std::{
 };
 use sum_tree::{Bias, Cursor, Dimensions, SumTree};
 use text::Patch;
+use unicode_segmentation::UnicodeSegmentation as _;
 
 pub use super::tab_map::TextSummary;
 pub type WrapEdit = text::Edit<WrapRow>;
@@ -53,6 +54,9 @@ pub struct WrapMap {
     font_with_size: (Font, Pixels),
     // SUZURI: Native line typography must keep wrapping aligned with scaled text.
     line_font_scales: Arc<HashMap<u32, f32>>,
+    // SUZURI: The `HighlightKey::Font` highlights, so that their text
+    // wraps at the width it is painted with.
+    font_highlights: TextHighlights,
 }
 
 #[derive(Clone)]
@@ -95,7 +99,10 @@ struct LineFragmentBuilder {
     text_system: Arc<TextSystem>,
     font_id: FontId,
     font_size: Pixels,
-    cached_replacement_widths: HashMap<char, Pixels>,
+    cached_char_widths: HashMap<char, Pixels>,
+    // SUZURI: See `push_fragments_in_family`.
+    font: Font,
+    family_widths: HashMap<&'static str, (FontId, HashMap<char, Pixels>)>,
 }
 
 impl LineFragmentBuilder {
@@ -105,7 +112,64 @@ impl LineFragmentBuilder {
             text_system,
             font_id,
             font_size,
-            cached_replacement_widths: HashMap::default(),
+            cached_char_widths: HashMap::default(),
+            // SUZURI: See `push_fragments_in_family`.
+            font: font.clone(),
+            family_widths: HashMap::default(),
+        }
+    }
+
+    // SUZURI: Text whose highlight names another font family wraps at the width
+    // of that font. The line wrapper measures in one font, so each grapheme is
+    // pushed as an element of its own width. Whitespace stays text, which keeps
+    // the places the line may break, and the difference between the two fonts'
+    // whitespace goes to the grapheme after it.
+    fn push_fragments_in_family<'a>(
+        &mut self,
+        fragments: &mut Vec<gpui::LineFragment<'a>>,
+        text: &'a str,
+        family: &'static str,
+    ) {
+        let Self {
+            text_system,
+            font_id,
+            font_size,
+            font,
+            family_widths,
+            ..
+        } = self;
+        let (family_font_id, widths) = family_widths.entry(family).or_insert_with(|| {
+            let font = Font {
+                family: family.into(),
+                ..font.clone()
+            };
+            (text_system.resolve_font(&font), HashMap::default())
+        });
+        let mut whitespace_difference = Pixels::ZERO;
+        for grapheme in text.graphemes(true) {
+            let mut width = Pixels::ZERO;
+            for ch in grapheme.chars().filter(|ch| *ch != '\n') {
+                let ch = if is_invisible(ch) && grapheme.len() == ch.len_utf8() {
+                    replacement(ch).unwrap_or(ch)
+                } else {
+                    ch
+                };
+                width += *widths
+                    .entry(ch)
+                    .or_insert_with(|| text_system.layout_width(*family_font_id, *font_size, ch));
+            }
+            if grapheme.chars().all(char::is_whitespace) {
+                let base_width: Pixels = grapheme
+                    .chars()
+                    .filter(|ch| *ch != '\n')
+                    .map(|ch| text_system.layout_width(*font_id, *font_size, ch))
+                    .sum();
+                whitespace_difference += width - base_width;
+                fragments.push(gpui::LineFragment::text(grapheme));
+            } else {
+                width += std::mem::take(&mut whitespace_difference);
+                fragments.push(gpui::LineFragment::element(width, grapheme.len()));
+            }
         }
     }
 
@@ -133,26 +197,19 @@ impl LineFragmentBuilder {
         }
     }
 
-    /// Shaped width of `text` in the wrap font, summed per character.
-    fn text_width(&self, text: &str) -> Pixels {
-        text.chars()
-            .map(|ch| {
-                self.text_system
-                    .layout_width(self.font_id, self.font_size, ch)
-            })
-            .sum()
+    fn text_width(&mut self, text: &str) -> Pixels {
+        text.chars().map(|ch| self.char_width(ch)).sum()
     }
 
     fn replacement_width(&mut self, ch: char) -> Option<Pixels> {
-        let replacement_char = replacement(ch)?;
-        let width = *self
-            .cached_replacement_widths
-            .entry(replacement_char)
-            .or_insert_with(|| {
-                self.text_system
-                    .layout_width(self.font_id, self.font_size, replacement_char)
-            });
-        Some(width)
+        Some(self.char_width(replacement(ch)?))
+    }
+
+    fn char_width(&mut self, ch: char) -> Pixels {
+        *self.cached_char_widths.entry(ch).or_insert_with(|| {
+            self.text_system
+                .layout_width(self.font_id, self.font_size, ch)
+        })
     }
 }
 
@@ -205,6 +262,8 @@ impl WrapMap {
                 font_with_size: (font, font_size),
                 // SUZURI: Native line typography must keep wrapping aligned with scaled text.
                 line_font_scales: Arc::default(),
+                // SUZURI: See the field.
+                font_highlights: Default::default(),
                 wrap_width: None,
                 soft_wrap_indent: SoftWrapIndent::default(),
                 pending_edits: Default::default(),
@@ -299,6 +358,17 @@ impl WrapMap {
         true
     }
 
+    // SUZURI: See the field. The caller syncs this map first, so that every
+    // snapshot wrapped from here on contains the highlights' anchors.
+    pub fn set_font_highlights(&mut self, highlights: TextHighlights, cx: &mut Context<Self>) {
+        self.font_highlights = highlights;
+        self.rewrap(cx);
+    }
+
+    pub fn font_highlights(&self) -> &TextHighlights {
+        &self.font_highlights
+    }
+
     #[ztracing::instrument(skip_all)]
     pub fn set_soft_wrap_indent(&mut self, indent: SoftWrapIndent, cx: &mut Context<Self>) -> bool {
         if indent == self.soft_wrap_indent {
@@ -330,6 +400,7 @@ impl WrapMap {
             let mut line_wrapper = text_system.line_wrapper(font, font_size);
             // SUZURI: Native line typography must keep wrapping aligned with scaled text.
             let line_font_scales = self.line_font_scales.clone();
+            let font_highlights = self.font_highlights.clone();
             let tab_snapshot = new_snapshot.tab_snapshot.clone();
             let total_rows = tab_snapshot.max_point().row() as usize + 1;
             let range = TabPoint::zero()..tab_snapshot.max_point();
@@ -345,6 +416,7 @@ impl WrapMap {
                     wrap_width,
                     // SUZURI: Native line typography must keep wrapping aligned with scaled text.
                     &line_font_scales,
+                    &font_highlights,
                     self.indent_adjustment(tab_snapshot.tab_size),
                     &mut line_wrapper,
                     &mut fragment_builder,
@@ -361,6 +433,7 @@ impl WrapMap {
                             wrap_width,
                             // SUZURI: Native line typography must keep wrapping aligned with scaled text.
                             &line_font_scales,
+                            &font_highlights,
                             indent_adjustment,
                             &mut line_wrapper,
                             &mut fragment_builder,
@@ -443,6 +516,7 @@ impl WrapMap {
             let mut line_wrapper = text_system.line_wrapper(font, font_size);
             // SUZURI: Native line typography must keep wrapping aligned with scaled text.
             let line_font_scales = self.line_font_scales.clone();
+            let font_highlights = self.font_highlights.clone();
 
             let update_passes = pending_edits.len();
             let total_new_rows = pending_edits
@@ -460,6 +534,7 @@ impl WrapMap {
                         wrap_width,
                         // SUZURI: Native line typography must keep wrapping aligned with scaled text.
                         &line_font_scales,
+                        &font_highlights,
                         indent_adjustment,
                         &mut line_wrapper,
                         &mut fragment_builder,
@@ -482,6 +557,7 @@ impl WrapMap {
                                 wrap_width,
                                 // SUZURI: Native line typography must keep wrapping aligned with scaled text.
                                 &line_font_scales,
+                                &font_highlights,
                                 indent_adjustment,
                                 &mut line_wrapper,
                                 &mut fragment_builder,
@@ -632,6 +708,7 @@ impl WrapSnapshot {
         wrap_width: Pixels,
         // SUZURI: Native line typography must keep wrapping aligned with scaled text.
         line_font_scales: &HashMap<u32, f32>,
+        font_highlights: &TextHighlights,
         indent_adjustment: IndentAdjustment,
         line_wrapper: &mut LineWrapper,
         fragment_builder: &mut LineFragmentBuilder,
@@ -695,14 +772,28 @@ impl WrapSnapshot {
                         tree_sitter: false,
                         diagnostics: false,
                     },
-                    Highlights::default(),
+                    // SUZURI: Only font changes matter to wrapping.
+                    Highlights {
+                        text_highlights: (!font_highlights.is_empty()).then_some(font_highlights),
+                        ..Highlights::default()
+                    },
                 );
                 let mut edit_transforms = Vec::<Transform>::new();
                 for (i, _) in (edit.new_rows.start..edit.new_rows.end).enumerate() {
                     while let Some(chunk) = remaining.take().or_else(|| chunks.next()) {
+                        // SUZURI: See `push_fragments_in_family`.
+                        let family = chunk.font_family;
                         if let Some(ix) = chunk.text.find('\n') {
                             let (prefix, suffix) = chunk.text.split_at(ix + 1);
-                            fragment_builder.push_fragments(&mut line_fragments, prefix);
+                            if let Some(family) = family {
+                                fragment_builder.push_fragments_in_family(
+                                    &mut line_fragments,
+                                    prefix,
+                                    family,
+                                );
+                            } else {
+                                fragment_builder.push_fragments(&mut line_fragments, prefix);
+                            }
                             line.push_str(prefix);
                             remaining = Some(Chunk {
                                 text: suffix,
@@ -710,19 +801,28 @@ impl WrapSnapshot {
                             });
                             break;
                         } else {
-                            if let Some(renderer) = chunk.renderer.as_ref() {
-                                // SUZURI: a rendered chunk is drawn as one element, so it
-                                // must never be split across wrap rows even before its first
-                                // layout has measured it. Wrapping its text as plain
-                                // characters lets an overlong placeholder (a link label with
-                                // no spaces) be broken mid-word, and a wrap row that starts
-                                // inside a fold placeholder trips `FoldPoint::to_offset`.
-                                // Until measured, estimate the width from the text.
-                                let width = renderer
-                                    .measured_width
-                                    .unwrap_or_else(|| fragment_builder.text_width(chunk.text));
+                            // A fold placeholder is rendered as a single element and the
+                            // fold map can't be sliced in the middle of one, so a placeholder
+                            // long enough to be split must not be wrapped like text while it
+                            // awaits its first layout.
+                            let element_width = chunk.renderer.as_ref().and_then(|renderer| {
+                                renderer.measured_width.or_else(|| {
+                                    let is_splittable_fold =
+                                        matches!(renderer.id, ChunkRendererId::Fold(_))
+                                            && chunk.text.chars().nth(1).is_some();
+                                    is_splittable_fold
+                                        .then(|| fragment_builder.text_width(chunk.text))
+                                })
+                            });
+                            if let Some(width) = element_width {
                                 line_fragments
                                     .push(gpui::LineFragment::element(width, chunk.text.len()));
+                            } else if let Some(family) = family {
+                                fragment_builder.push_fragments_in_family(
+                                    &mut line_fragments,
+                                    chunk.text,
+                                    family,
+                                );
                             } else {
                                 fragment_builder.push_fragments(&mut line_fragments, chunk.text);
                             }
@@ -1893,14 +1993,12 @@ mod tests {
         log::info!("TabMap text: {:?}", tabs_snapshot.text());
 
         let mut line_wrapper = text_system.line_wrapper(font.clone(), font_size);
-        let mut fragment_builder = LineFragmentBuilder::new(text_system.clone(), &font, font_size);
         let mut indent_adjustment = IndentAdjustment::default();
         let expected_text = wrap_text(
             &tabs_snapshot,
             wrap_width,
             indent_adjustment,
             &mut line_wrapper,
-            &mut fragment_builder,
         );
 
         let (wrap_map, _) =
@@ -2003,7 +2101,6 @@ mod tests {
                 wrap_width,
                 indent_adjustment,
                 &mut line_wrapper,
-                &mut fragment_builder,
             );
             let (mut snapshot, wrap_edits) =
                 wrap_map.update(cx, |map, cx| map.sync(tabs_snapshot.clone(), tab_edits, cx));
@@ -2123,50 +2220,20 @@ mod tests {
         wrap_width: Option<Pixels>,
         indent_adjustment: IndentAdjustment,
         line_wrapper: &mut LineWrapper,
-        fragment_builder: &mut LineFragmentBuilder,
     ) -> String {
         if let Some(wrap_width) = wrap_width {
-            // SUZURI: begin. The wrap map lays out a rendered chunk (a fold placeholder)
-            // as one unbreakable element, so the reference must too.
-            let mut row_fragments = vec![Vec::new()];
-            for chunk in tab_snapshot.chunks(
-                TabPoint::zero()..tab_snapshot.max_point(),
-                LanguageAwareStyling {
-                    tree_sitter: false,
-                    diagnostics: false,
-                },
-                Highlights::default(),
-            ) {
-                if chunk.renderer.is_some() {
-                    let width = fragment_builder.text_width(chunk.text);
-                    if let Some(fragments) = row_fragments.last_mut() {
-                        fragments.push(LineFragment::element(width, chunk.text.len()));
-                    }
-                    continue;
-                }
-                for (ix, text) in chunk.text.split('\n').enumerate() {
-                    if ix > 0 {
-                        row_fragments.push(Vec::new());
-                    }
-                    if let Some(fragments) = row_fragments.last_mut() {
-                        fragments.push(LineFragment::text(text));
-                    }
-                }
-            }
-            // SUZURI: end
             let mut wrapped_text = String::new();
-            for ((row, line), fragments) in tab_snapshot
-                .text()
-                .split('\n')
-                .enumerate()
-                .zip(&row_fragments)
-            {
+            for (row, line) in tab_snapshot.text().split('\n').enumerate() {
                 if row > 0 {
                     wrapped_text.push('\n');
                 }
 
                 let mut prev_ix = 0;
-                for boundary in line_wrapper.wrap_line(fragments, wrap_width, indent_adjustment) {
+                for boundary in line_wrapper.wrap_line(
+                    &[LineFragment::text(line)],
+                    wrap_width,
+                    indent_adjustment,
+                ) {
                     wrapped_text.push_str(&line[prev_ix..boundary.ix]);
                     wrapped_text.push('\n');
                     wrapped_text.push_str(&" ".repeat(boundary.next_indent as usize));

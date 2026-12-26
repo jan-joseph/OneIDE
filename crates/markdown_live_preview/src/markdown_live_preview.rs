@@ -16,7 +16,7 @@ use std::{
     ops::Range,
     path::{Path, PathBuf},
     rc::Rc,
-    sync::Arc,
+    sync::{Arc, LazyLock},
 };
 
 use collections::{HashMap, HashSet};
@@ -251,6 +251,27 @@ fn note_font(cx: &App) -> Font {
         font.family = family.clone();
     }
     font
+}
+
+/// The family inline code is drawn in, when it differs from the note's own:
+/// `markdown_preview.code_font_family`, or the buffer font when that is unset.
+fn inline_code_font_family(cx: &App) -> Option<&'static str> {
+    // A highlight key is `Copy`, so it names its font with a static string.
+    // Only the families someone picks in settings are ever kept.
+    static FAMILIES: LazyLock<parking_lot::Mutex<HashSet<&'static str>>> =
+        LazyLock::new(Default::default);
+
+    let family = theme_settings::ThemeSettings::get_global(cx).markdown_preview_code_font_family();
+    if *family == note_font(cx).family {
+        return None;
+    }
+    let mut families = FAMILIES.lock();
+    if let Some(family) = families.get(family.as_ref()) {
+        return Some(*family);
+    }
+    let family: &'static str = Box::leak(family.to_string().into_boxed_str());
+    families.insert(family);
+    Some(family)
 }
 
 /// Puts the editor in the note font while live preview renders it, and back
@@ -691,6 +712,7 @@ fn register_editor(editor: &mut Editor, window: Option<&mut Window>, cx: &mut Co
     editor.register_addon(LivePreviewAddon {
         enabled_override: quarantined.then_some(false),
         note_font_family: None,
+        code_font_family: None,
         image_cache,
         markers: None,
         applied_blocks: Vec::new(),
@@ -792,6 +814,8 @@ struct LivePreviewAddon {
     focus_awaits_mouse_up: bool,
     /// The family `apply_note_font` last put on the editor, if any.
     note_font_family: Option<SharedString>,
+    /// The family inline code is highlighted in, to clear when it changes.
+    code_font_family: Option<&'static str>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -1702,6 +1726,30 @@ fn apply_emphasis_highlights(
             }
             _ => editor.clear_highlights(HighlightKey::MarkdownLivePreview(key), cx),
         }
+    }
+
+    let code_ranges = markers
+        .map(|markers| markers.code.clone())
+        .filter(|ranges| !ranges.is_empty());
+    let family = code_ranges
+        .is_some()
+        .then(|| inline_code_font_family(cx))
+        .flatten();
+    let previous_family = editor
+        .addon_mut::<LivePreviewAddon>()
+        .and_then(|addon| std::mem::replace(&mut addon.code_font_family, family));
+    if let Some(previous) = previous_family
+        && family != Some(previous)
+    {
+        editor.clear_highlights(HighlightKey::Font(previous), cx);
+    }
+    if let (Some(family), Some(ranges)) = (family, code_ranges) {
+        editor.highlight_text(
+            HighlightKey::Font(family),
+            ranges,
+            HighlightStyle::default(),
+            cx,
+        );
     }
 }
 
@@ -8695,6 +8743,9 @@ fn block_markdown_style(window: &Window, cx: &App) -> MarkdownStyle {
     style.container_style.text = typography;
     style.paragraph_line_height = gpui::relative(settings.buffer_line_height.value());
     style.heading.text.font_family = Some(font_family.clone());
+    let code_font_family = settings.markdown_preview_code_font_family().clone();
+    style.inline_code.font_family = Some(code_font_family.clone());
+    style.code_block.text.font_family = Some(code_font_family);
 
     let heading = |level| {
         let metrics = heading_metrics(Some(level), cx);

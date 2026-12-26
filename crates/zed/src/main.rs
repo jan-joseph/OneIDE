@@ -1,7 +1,12 @@
 // Disable command line from opening on release mode
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+// ONEIDE: Keep the unbundled menu bar name independent of GPUI.
+#[cfg(target_os = "macos")]
+mod oneide_macos;
 mod reliability;
+#[cfg(all(target_os = "macos", feature = "visual-tests"))]
+mod screenshot;
 mod watcher_debug;
 mod zed;
 
@@ -23,7 +28,7 @@ use fs::{Fs, RealFs};
 use futures::{
     FutureExt, StreamExt,
     channel::{mpsc, oneshot},
-    future::FusedFuture,
+    future::{self, FusedFuture},
 };
 use git::GitHostingProviderRegistry;
 use git_ui::clone::clone_and_open;
@@ -36,12 +41,10 @@ use gpui_tokio::Tokio;
 use language::LanguageRegistry;
 use onboarding::{FIRST_OPEN, show_onboarding_view};
 use project_panel::ProjectPanel;
-use prompt_store::PromptBuilder;
 use remote::RemoteConnectionOptions;
 use reqwest_client::ReqwestClient;
 
 use assets::Assets;
-use parking_lot::Mutex;
 use project::{Project, ProjectGroupKey, trusted_worktrees};
 use recent_projects::{RemoteSettings, open_remote_project};
 use release_channel::{AppCommitSha, AppVersion, ReleaseChannel};
@@ -708,7 +711,6 @@ fn main() {
         web_search_providers::init(app_state.client.clone(), app_state.user_store.clone(), cx);
         snippet_provider::init(cx);
         edit_prediction_registry::init(app_state.client.clone(), app_state.user_store.clone(), cx);
-        let prompt_builder = PromptBuilder::load(app_state.fs.clone(), stdout_is_a_pty(), cx);
         project::AgentRegistryStore::init_global(
             cx,
             app_state.fs.clone(),
@@ -716,7 +718,6 @@ fn main() {
         );
         agent_ui::init(
             app_state.fs.clone(),
-            prompt_builder,
             app_state.languages.clone(),
             is_new_install,
             false,
@@ -791,6 +792,7 @@ fn main() {
         markdown_writing::init(cx);
         // ONEIDE: begin. Initialize OneIDE-owned services.
         oneide_disk_changes::init(cx);
+        oneide_recent_files::init(cx);
         oneide_recovery::init(cx);
         oneide_sync::init(cx);
         // ONEIDE: end
@@ -870,6 +872,11 @@ fn main() {
         watch_languages(fs.clone(), app_state.languages.clone(), cx);
 
         let menus = app_menus(cx);
+        // ONEIDE: Set the display name when the app installs its initial menus.
+        #[cfg(target_os = "macos")]
+        if let Some(app_menu) = menus.first() {
+            oneide_macos::set_unbundled_app_display_name(&app_menu.name);
+        }
         cx.set_menus(menus);
 
         if let Some(mut crash_handler) = crash_handler {
@@ -2257,25 +2264,17 @@ fn parse_url_arg(arg: &str) -> String {
 fn load_embedded_fonts(cx: &App) {
     let asset_source = cx.asset_source();
     let font_paths = asset_source.list("fonts").unwrap();
-    let embedded_fonts = Mutex::new(Vec::new());
     let executor = cx.background_executor();
 
-    cx.foreground_executor().block_on(executor.scoped(|scope| {
-        for font_path in &font_paths {
-            if !font_path.ends_with(".ttf") {
-                continue;
-            }
-
-            scope.spawn(async {
-                let font_bytes = asset_source.load(font_path).unwrap().unwrap();
-                embedded_fonts.lock().push(font_bytes);
-            });
-        }
-    }));
-
-    cx.text_system()
-        .add_fonts(embedded_fonts.into_inner())
-        .unwrap();
+    let tasks = font_paths
+        .into_iter()
+        .filter(|font_path| font_path.ends_with(".ttf"))
+        .map(|font_path| {
+            let asset_source = asset_source.clone();
+            executor.spawn(async move { asset_source.load(&font_path).unwrap().unwrap() })
+        });
+    let embedded_fonts = cx.foreground_executor().block_on(future::join_all(tasks));
+    cx.text_system().add_fonts(embedded_fonts).unwrap();
 }
 
 #[cfg(target_os = "linux")]
