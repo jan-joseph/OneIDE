@@ -8111,15 +8111,16 @@ async fn test_a_csl_file_in_the_project_drives_rendering(cx: &mut TestAppContext
 #[test]
 fn test_split_cell_math() {
     let describe = |text: &str| {
-        split_cell_math(text)
+        table_search::map_cell_segments(text)
             .into_iter()
             .map(|segment| match segment {
-                CellSegment::Text {
-                    text,
+                table_search::MappedCellSegment::Text {
+                    markdown_source,
                     space_before,
                     space_after,
-                } => format!("text({text}, {space_before}, {space_after})"),
-                CellSegment::Math(source) => format!("math({source})"),
+                    ..
+                } => format!("text({markdown_source}, {space_before}, {space_after})"),
+                table_search::MappedCellSegment::Math(source) => format!("math({source})"),
             })
             .collect::<Vec<_>>()
     };
@@ -8162,6 +8163,47 @@ fn test_split_cell_math() {
         describe(r"\(1) see \(z\)"),
         [r"text(\(1) see, false, true)", "math(z)"]
     );
+
+    // Source spans around trimming and inline math map back to exact cell offsets.
+    let raw = "  left $x^2$ right  ";
+    let segments = table_search::map_cell_segments(raw);
+    assert_eq!(segments.len(), 3);
+    match &segments[0] {
+        table_search::MappedCellSegment::Text {
+            markdown_source,
+            spans,
+            ..
+        } => {
+            assert_eq!(markdown_source, "left");
+            assert_eq!(
+                spans,
+                &[table_search::SourceSpan {
+                    cell_range: 2..6,
+                    piece_range: 0..4,
+                }]
+            );
+            assert_eq!(&raw[spans[0].cell_range.clone()], "left");
+        }
+        other => panic!("expected text segment, got {other:?}"),
+    }
+    match &segments[2] {
+        table_search::MappedCellSegment::Text {
+            markdown_source,
+            spans,
+            ..
+        } => {
+            assert_eq!(markdown_source, "right");
+            assert_eq!(
+                spans,
+                &[table_search::SourceSpan {
+                    cell_range: 13..18,
+                    piece_range: 0..5,
+                }]
+            );
+            assert_eq!(&raw[spans[0].cell_range.clone()], "right");
+        }
+        other => panic!("expected text segment, got {other:?}"),
+    }
 }
 
 #[gpui::test]
@@ -9074,4 +9116,2899 @@ fn test_inline_code_is_drawn_and_wrapped_in_the_code_font() {
         });
     });
     cx.quit();
+}
+
+// --- Table in-file search tests ---
+
+async fn run_editor_search(
+    cx: &mut EditorTestContext,
+    query: project::search::SearchQuery,
+) -> Vec<Range<Anchor>> {
+    let query = Arc::new(query);
+    let task = cx.update_editor(|editor, window, cx| editor.find_matches(query, window, cx));
+    task.await
+}
+
+fn first_mounted_table(cx: &mut EditorTestContext) -> CustomBlockId {
+    cx.update_editor(|editor, _, _| {
+        editor
+            .addon::<LivePreviewAddon>()
+            .expect("live preview addon")
+            .table_search
+            .mounted_table_ids()
+            .into_iter()
+            .next()
+            .expect("at least one mounted table")
+    })
+}
+
+fn cell_highlights(
+    cx: &mut EditorTestContext,
+    block_id: CustomBlockId,
+    pos: TableCellPosition,
+) -> Vec<(String, Vec<Range<usize>>, Option<Range<usize>>)> {
+    cx.update_editor(|editor, _, cx| {
+        let addon = editor.addon::<LivePreviewAddon>().unwrap();
+        addon
+            .table_search
+            .cell_markdowns(block_id, pos)
+            .into_iter()
+            .map(|md| {
+                let md = md.read(cx);
+                (
+                    md.source().to_string(),
+                    md.search_highlights().to_vec(),
+                    md.active_search_highlight_range(),
+                )
+            })
+            .collect()
+    })
+}
+
+#[gpui::test]
+async fn test_table_search_header_body_and_repeated_matches_no_rebuild(cx: &mut TestAppContext) {
+    let mut cx = markdown_test_context(cx).await;
+    cx.set_state("ˇintro foo\n\n| Name foo | Notes |\n| --- | --- |\n| foo and foo | bar |\n");
+    cx.executor().run_until_parked();
+
+    let block_id = first_mounted_table(&mut cx);
+    let initial_entity_ids: Vec<gpui::EntityId> = cx.update_editor(|editor, _, _| {
+        let addon = editor.addon::<LivePreviewAddon>().unwrap();
+        [(0, 0), (0, 1), (1, 0), (1, 1)]
+            .into_iter()
+            .flat_map(|pos| addon.table_search.cell_markdowns(block_id, pos))
+            .map(|md| md.entity_id())
+            .collect()
+    });
+
+    let matches = run_editor_search(
+        &mut cx,
+        project::search::SearchQuery::text(
+            "foo",
+            false,
+            false,
+            false,
+            Default::default(),
+            Default::default(),
+            false,
+            None,
+        )
+        .unwrap(),
+    )
+    .await;
+    assert_eq!(matches.len(), 4, "intro + header + 2 in body cell");
+
+    cx.update_editor(|editor, window, cx| {
+        editor.update_matches(&matches, Some(1), SearchToken::default(), window, cx);
+    });
+    cx.executor().run_until_parked();
+
+    let header_hl = cell_highlights(&mut cx, block_id, (0, 0));
+    assert_eq!(header_hl.len(), 1);
+    assert_eq!(header_hl[0].0, "Name foo");
+    assert_eq!(header_hl[0].1, vec![5..8]);
+    assert_eq!(header_hl[0].2, Some(0..1));
+
+    let body_hl = cell_highlights(&mut cx, block_id, (1, 0));
+    assert_eq!(body_hl.len(), 1);
+    assert_eq!(body_hl[0].0, "foo and foo");
+    assert_eq!(body_hl[0].1, vec![0..3, 8..11]);
+    assert_eq!(body_hl[0].2, None);
+
+    // Navigate to match 2 and match 3: active highlight moves without rebuilding cells.
+    cx.update_editor(|editor, window, cx| {
+        editor.update_matches(&matches, Some(2), SearchToken::default(), window, cx);
+        editor.activate_match(2, &matches, SearchToken::default(), window, cx);
+    });
+    cx.executor().run_until_parked();
+
+    assert_eq!(cell_highlights(&mut cx, block_id, (0, 0))[0].2, None);
+    assert_eq!(cell_highlights(&mut cx, block_id, (1, 0))[0].2, Some(0..1));
+
+    cx.update_editor(|editor, window, cx| {
+        editor.update_matches(&matches, Some(3), SearchToken::default(), window, cx);
+        editor.activate_match(3, &matches, SearchToken::default(), window, cx);
+    });
+    cx.executor().run_until_parked();
+    assert_eq!(cell_highlights(&mut cx, block_id, (1, 0))[0].2, Some(1..2));
+
+    let after_entity_ids: Vec<gpui::EntityId> = cx.update_editor(|editor, _, _| {
+        let addon = editor.addon::<LivePreviewAddon>().unwrap();
+        [(0, 0), (0, 1), (1, 0), (1, 1)]
+            .into_iter()
+            .flat_map(|pos| addon.table_search.cell_markdowns(block_id, pos))
+            .map(|md| md.entity_id())
+            .collect()
+    });
+    assert_eq!(
+        first_mounted_table(&mut cx),
+        block_id,
+        "table block ID must remain stable during Find activation"
+    );
+    assert_eq!(
+        initial_entity_ids, after_entity_ids,
+        "navigation must update highlights without rebuilding table cells"
+    );
+}
+
+#[gpui::test]
+async fn test_table_search_links_wikilinks_formatting_unicode_math_and_disjoint_fragments(
+    cx: &mut TestAppContext,
+) {
+    let mut cx = markdown_test_context(cx).await;
+    cx.set_state(
+        "ˇtop\n\n\
+         | Col A | Col B |\n\
+         | --- | --- |\n\
+         | **café** [label](https://example.com) | pre [[Target\\|alias]] post |\n\
+         | left $x^2$ right | a \\| b |\n",
+    );
+    cx.executor().run_until_parked();
+    let block_id = first_mounted_table(&mut cx);
+
+    // 1. Formatted Unicode word `café`
+    let matches = run_editor_search(
+        &mut cx,
+        project::search::SearchQuery::text(
+            "café",
+            false,
+            false,
+            false,
+            Default::default(),
+            Default::default(),
+            false,
+            None,
+        )
+        .unwrap(),
+    )
+    .await;
+    assert_eq!(matches.len(), 1);
+    cx.update_editor(|editor, window, cx| {
+        editor.update_matches(&matches, Some(0), SearchToken::default(), window, cx);
+    });
+    let hl = cell_highlights(&mut cx, block_id, (1, 0));
+    assert_eq!(&hl[0].0[hl[0].1[0].clone()], "café");
+    assert_eq!(hl[0].2, Some(0..1));
+
+    // 2. Text beside inline math (`right`)
+    let matches = run_editor_search(
+        &mut cx,
+        project::search::SearchQuery::text(
+            "right",
+            false,
+            false,
+            false,
+            Default::default(),
+            Default::default(),
+            false,
+            None,
+        )
+        .unwrap(),
+    )
+    .await;
+    assert_eq!(matches.len(), 1);
+    cx.update_editor(|editor, window, cx| {
+        editor.update_matches(&matches, Some(0), SearchToken::default(), window, cx);
+    });
+    let hl = cell_highlights(&mut cx, block_id, (2, 0));
+    assert_eq!(hl.len(), 2, "two text pieces flanking inline math");
+    assert!(hl[0].1.is_empty());
+    assert_eq!(&hl[1].0[hl[1].1[0].clone()], "right");
+    assert_eq!(hl[1].2, Some(0..1));
+
+    // 3. Escaped pipe `a \| b`
+    let matches = run_editor_search(
+        &mut cx,
+        project::search::SearchQuery::text(
+            r"a \| b",
+            false,
+            false,
+            false,
+            Default::default(),
+            Default::default(),
+            false,
+            None,
+        )
+        .unwrap(),
+    )
+    .await;
+    assert_eq!(matches.len(), 1);
+    cx.update_editor(|editor, window, cx| {
+        editor.update_matches(&matches, Some(0), SearchToken::default(), window, cx);
+    });
+    let hl = cell_highlights(&mut cx, block_id, (2, 1));
+    assert_eq!(&hl[0].0[hl[0].1[0].clone()], r"a \| b");
+
+    // 4. Disjoint fragments around rewritten wikilink: regex matching `pre [[Target\|alias]] post`
+    let matches = run_editor_search(
+        &mut cx,
+        project::search::SearchQuery::regex(
+            r"pre \[\[Target\\\|alias\]\] post",
+            false,
+            false,
+            false,
+            false,
+            Default::default(),
+            Default::default(),
+            false,
+            None,
+        )
+        .unwrap(),
+    )
+    .await;
+    assert_eq!(matches.len(), 1);
+    cx.update_editor(|editor, window, cx| {
+        editor.update_matches(&matches, Some(0), SearchToken::default(), window, cx);
+    });
+    let hl = cell_highlights(&mut cx, block_id, (1, 1));
+    assert_eq!(hl.len(), 1);
+    let fragments: Vec<&str> = hl[0]
+        .1
+        .iter()
+        .map(|range| &hl[0].0[range.clone()])
+        .collect();
+    assert_eq!(
+        fragments,
+        vec!["pre ", "alias", " post"],
+        "generated wikilink syntax must be excluded from highlights"
+    );
+    assert_eq!(
+        hl[0].2,
+        Some(0..3),
+        "all disjoint fragments of one match must share the active highlight span"
+    );
+}
+
+#[gpui::test]
+async fn test_table_search_zero_width_regex_and_hidden_url_or_formula(cx: &mut TestAppContext) {
+    let mut cx = markdown_test_context(cx).await;
+    cx.set_state(
+        "ˇtop\n\n\
+         | H1 | H2 |\n\
+         | --- | --- |\n\
+         | [lbl](https://secret.test) | $alpha$ |\n",
+    );
+    cx.executor().run_until_parked();
+    let block_id = first_mounted_table(&mut cx);
+
+    // Formula match (`alpha`): unmapped text -> immediate cell tint on (1, 1).
+    let matches = run_editor_search(
+        &mut cx,
+        project::search::SearchQuery::text(
+            "alpha",
+            false,
+            false,
+            false,
+            Default::default(),
+            Default::default(),
+            false,
+            None,
+        )
+        .unwrap(),
+    )
+    .await;
+    assert_eq!(matches.len(), 1);
+    cx.update_editor(|editor, window, cx| {
+        editor.update_matches(&matches, Some(0), SearchToken::default(), window, cx);
+    });
+    let tint = cx.update_editor(|editor, _, _| {
+        editor
+            .addon::<LivePreviewAddon>()
+            .unwrap()
+            .table_search
+            .cell_tint(block_id, (1, 1))
+    });
+    assert_eq!(tint, table_search::CellSearchTint::ActiveMatch);
+
+    // Hidden URL match (`secret`): mapped to Markdown piece -> NOT tinted before layout,
+    // then tinted AFTER current layout reports empty bounds.
+    let matches = run_editor_search(
+        &mut cx,
+        project::search::SearchQuery::text(
+            "secret",
+            false,
+            false,
+            false,
+            Default::default(),
+            Default::default(),
+            false,
+            None,
+        )
+        .unwrap(),
+    )
+    .await;
+    assert_eq!(matches.len(), 1);
+    let tint_before_layout = cx.update_editor(|editor, window, cx| {
+        editor.update_matches(&matches, Some(0), SearchToken::default(), window, cx);
+        editor
+            .addon::<LivePreviewAddon>()
+            .unwrap()
+            .table_search
+            .cell_tint(block_id, (1, 0))
+    });
+    assert_eq!(
+        tint_before_layout,
+        table_search::CellSearchTint::None,
+        "mapped range must not be classified as hidden before current layout"
+    );
+
+    // Trigger layout/prepaint via VisualTestContext draw.
+    cx.cx.update(|window, _| window.refresh());
+    cx.executor().run_until_parked();
+    let tint_after_layout = cx.update_editor(|editor, _, _| {
+        editor
+            .addon::<LivePreviewAddon>()
+            .unwrap()
+            .table_search
+            .cell_tint(block_id, (1, 0))
+    });
+    assert_eq!(
+        tint_after_layout,
+        table_search::CellSearchTint::ActiveMatch,
+        "hidden URL must tint its containing cell after current layout reports no bounds"
+    );
+
+    // Zero-width regex: at cell start (`(?=H1)`), inside cell (`(?=1)`), and on separator (`(?=\|)`).
+    let zw_start = run_editor_search(
+        &mut cx,
+        project::search::SearchQuery::regex(
+            r"(?=H1)",
+            false,
+            false,
+            false,
+            false,
+            Default::default(),
+            Default::default(),
+            false,
+            None,
+        )
+        .unwrap(),
+    )
+    .await;
+    assert_eq!(zw_start.len(), 1);
+    cx.update_editor(|editor, window, cx| {
+        editor.update_matches(&zw_start, Some(0), SearchToken::default(), window, cx);
+    });
+    assert_eq!(
+        cx.update_editor(|editor, _, _| {
+            editor
+                .addon::<LivePreviewAddon>()
+                .unwrap()
+                .table_search
+                .cell_tint(block_id, (0, 0))
+        }),
+        table_search::CellSearchTint::ActiveMatch
+    );
+    assert!(
+        cell_highlights(&mut cx, block_id, (0, 0))[0].1.is_empty(),
+        "zero-width match must not extend to a neighboring character"
+    );
+
+    // Separator zero-width regex `(?=\|)` must NOT tint any cell and uses table boundary fallback.
+    let zw_sep = run_editor_search(
+        &mut cx,
+        project::search::SearchQuery::regex(
+            r"^(?=\|)",
+            false,
+            false,
+            false,
+            false,
+            Default::default(),
+            Default::default(),
+            false,
+            None,
+        )
+        .unwrap(),
+    )
+    .await;
+    assert!(!zw_sep.is_empty());
+    let (sep_tint, fallback_target) = cx.update_editor(|editor, window, cx| {
+        editor.update_matches(&zw_sep, Some(0), SearchToken::default(), window, cx);
+        editor.activate_match(0, &zw_sep, SearchToken::default(), window, cx);
+        let state = &editor.addon::<LivePreviewAddon>().unwrap().table_search;
+        (
+            state.cell_tint(block_id, (0, 0)),
+            state.pending_fallback_target(block_id),
+        )
+    });
+    assert_eq!(sep_tint, table_search::CellSearchTint::None);
+    assert_eq!(
+        fallback_target,
+        Some(table_search::FallbackBoundsTarget::TableBoundary)
+    );
+}
+
+#[gpui::test]
+async fn test_table_search_multiline_regex_and_query_change_cancellation(cx: &mut TestAppContext) {
+    let mut cx = markdown_test_context(cx).await;
+    cx.set_state(
+        "ˇtop\n\n\
+         | Col |\n\
+         | --- |\n\
+         | [a](https://hidden.one) |\n\
+         | visible_two |\n",
+    );
+    cx.executor().run_until_parked();
+    let block_id = first_mounted_table(&mut cx);
+
+    let matches = run_editor_search(
+        &mut cx,
+        project::search::SearchQuery::regex(
+            r"hidden\.one\) \|\n\| visible_two",
+            false,
+            false,
+            false,
+            false,
+            Default::default(),
+            Default::default(),
+            false,
+            None,
+        )
+        .unwrap(),
+    )
+    .await;
+    assert_eq!(matches.len(), 1);
+
+    // Check synchronously inside one update_editor (before VisualTestContext auto-draws)
+    // that activation sets pending reveal, identical refresh preserves generation/reveal,
+    // and query change immediately advances generation and cancels pending reveal.
+    cx.update_editor(|editor, window, cx| {
+        editor.update_matches(&matches, Some(0), SearchToken::default(), window, cx);
+        editor.activate_match(0, &matches, SearchToken::default(), window, cx);
+        let state = &editor.addon::<LivePreviewAddon>().unwrap().table_search;
+        let gen_before = state.generation();
+        assert!(state.has_pending_reveal());
+
+        let same_query = Arc::new(
+            project::search::SearchQuery::regex(
+                r"hidden\.one\) \|\n\| visible_two",
+                false,
+                false,
+                false,
+                false,
+                Default::default(),
+                Default::default(),
+                false,
+                None,
+            )
+            .unwrap(),
+        );
+        let _refresh_task = editor.find_matches(same_query, window, cx);
+        let state = &editor.addon::<LivePreviewAddon>().unwrap().table_search;
+        assert_eq!(state.generation(), gen_before);
+        assert!(state.has_pending_reveal());
+
+        let new_query = Arc::new(
+            project::search::SearchQuery::text(
+                "other",
+                false,
+                false,
+                false,
+                Default::default(),
+                Default::default(),
+                false,
+                None,
+            )
+            .unwrap(),
+        );
+        let _new_task = editor.find_matches(new_query, window, cx);
+        let state = &editor.addon::<LivePreviewAddon>().unwrap().table_search;
+        assert!(state.generation() > gen_before);
+        assert!(!state.has_pending_reveal());
+    });
+
+    // Re-activate original match and let layout complete: row 1 (hidden) tints, row 2 (visible) highlights,
+    // and reveal is consumed once.
+    cx.update_editor(|editor, window, cx| {
+        editor.update_matches(&matches, Some(0), SearchToken::default(), window, cx);
+        editor.activate_match(0, &matches, SearchToken::default(), window, cx);
+    });
+    cx.cx.update(|window, _| window.refresh());
+    cx.executor().run_until_parked();
+
+    assert!(
+        !cx.update_editor(|editor, _, _| {
+            editor
+                .addon::<LivePreviewAddon>()
+                .unwrap()
+                .table_search
+                .has_pending_reveal()
+        }),
+        "pending reveal must be consumed once after current layout"
+    );
+    assert_eq!(
+        cx.update_editor(|editor, _, _| {
+            editor
+                .addon::<LivePreviewAddon>()
+                .unwrap()
+                .table_search
+                .cell_tint(block_id, (1, 0))
+        }),
+        table_search::CellSearchTint::ActiveMatch
+    );
+    assert_eq!(cell_highlights(&mut cx, block_id, (2, 0))[0].2, Some(0..1));
+}
+
+#[gpui::test]
+async fn test_table_search_edit_prose_above_reused_table_and_dismissal_and_toggle(
+    cx: &mut TestAppContext,
+) {
+    let mut cx = markdown_test_context(cx).await;
+    cx.set_state("ˇprose\n\n| Col |\n| --- |\n| needle |\n");
+    cx.executor().run_until_parked();
+    let block_id = first_mounted_table(&mut cx);
+    let cell_md_id = cx.update_editor(|editor, _, _| {
+        editor
+            .addon::<LivePreviewAddon>()
+            .unwrap()
+            .table_search
+            .cell_markdowns(block_id, (1, 0))[0]
+            .entity_id()
+    });
+
+    let matches = run_editor_search(
+        &mut cx,
+        project::search::SearchQuery::text(
+            "needle",
+            false,
+            false,
+            false,
+            Default::default(),
+            Default::default(),
+            false,
+            None,
+        )
+        .unwrap(),
+    )
+    .await;
+    assert_eq!(matches.len(), 1);
+    cx.update_editor(|editor, window, cx| {
+        editor.update_matches(&matches, Some(0), SearchToken::default(), window, cx);
+    });
+
+    // Edit prose above the table: table block is reused and highlight stays aligned.
+    cx.update_editor(|editor, window, cx| {
+        editor.insert("extra prefix text\n\n", window, cx);
+    });
+    cx.executor().run_until_parked();
+    assert_eq!(first_mounted_table(&mut cx), block_id);
+    assert_eq!(
+        cx.update_editor(|editor, _, _| {
+            editor
+                .addon::<LivePreviewAddon>()
+                .unwrap()
+                .table_search
+                .cell_markdowns(block_id, (1, 0))[0]
+                .entity_id()
+        }),
+        cell_md_id
+    );
+    let hl = cell_highlights(&mut cx, block_id, (1, 0));
+    assert_eq!(&hl[0].0[hl[0].1[0].clone()], "needle");
+
+    // Repeated activation creates a new activation ID; identical passive update does not create one.
+    let first_act_id = cx.update_editor(|editor, window, cx| {
+        editor.activate_match(0, &matches, SearchToken::default(), window, cx);
+        editor
+            .addon::<LivePreviewAddon>()
+            .unwrap()
+            .table_search
+            .pending_reveal_activation_id()
+    });
+    assert!(first_act_id.is_some());
+    cx.cx.update(|window, _| window.refresh());
+    cx.executor().run_until_parked();
+    assert!(!cx.update_editor(|editor, _, _| {
+        editor
+            .addon::<LivePreviewAddon>()
+            .unwrap()
+            .table_search
+            .has_pending_reveal()
+    }));
+
+    // Identical passive update must never initiate another reveal.
+    cx.update_editor(|editor, window, cx| {
+        editor.update_matches(&matches, Some(0), SearchToken::default(), window, cx);
+        assert!(
+            !editor
+                .addon::<LivePreviewAddon>()
+                .unwrap()
+                .table_search
+                .has_pending_reveal()
+        );
+    });
+
+    // Second activation of the same match gets a strictly greater activation ID.
+    let second_act_id = cx.update_editor(|editor, window, cx| {
+        editor.activate_match(0, &matches, SearchToken::default(), window, cx);
+        editor
+            .addon::<LivePreviewAddon>()
+            .unwrap()
+            .table_search
+            .pending_reveal_activation_id()
+    });
+    assert!(second_act_id > first_act_id);
+
+    // Toggle Live Preview off: clears mounted tables and pending reveal.
+    cx.update_editor(|editor, _, cx| {
+        if let Some(addon) = editor.addon_mut::<LivePreviewAddon>() {
+            addon.enabled_override = Some(false);
+        }
+        recompute(editor, cx);
+    });
+    cx.executor().run_until_parked();
+    cx.update_editor(|editor, _, _| {
+        let state = &editor.addon::<LivePreviewAddon>().unwrap().table_search;
+        assert!(state.mounted_table_ids().is_empty());
+        assert!(!state.has_pending_reveal());
+    });
+
+    // Toggle Live Preview back on: newly mounted table initializes from current search state.
+    cx.update_editor(|editor, _, cx| {
+        if let Some(addon) = editor.addon_mut::<LivePreviewAddon>() {
+            addon.enabled_override = Some(true);
+        }
+        recompute(editor, cx);
+    });
+    cx.executor().run_until_parked();
+    let new_block_id = first_mounted_table(&mut cx);
+    assert_eq!(
+        cell_highlights(&mut cx, new_block_id, (1, 0))[0].1,
+        vec![0..6]
+    );
+
+    // Dismissal clears all highlights and ignores late activations.
+    cx.update_editor(|editor, window, cx| {
+        editor.clear_matches(window, cx);
+    });
+    assert!(
+        cell_highlights(&mut cx, new_block_id, (1, 0))[0]
+            .1
+            .is_empty()
+    );
+    cx.update_editor(|editor, window, cx| {
+        editor.activate_match(0, &matches, SearchToken::default(), window, cx);
+    });
+    assert!(
+        !cx.update_editor(|editor, _, _| {
+            editor
+                .addon::<LivePreviewAddon>()
+                .unwrap()
+                .table_search
+                .has_pending_reveal()
+        }),
+        "late activation after clear_matches must be ignored"
+    );
+}
+
+#[gpui::test]
+async fn test_table_search_multiple_tables_prose_and_tall_wide_scroll(cx: &mut TestAppContext) {
+    let mut cx = markdown_test_context(cx).await;
+    cx.cx
+        .simulate_resize(gpui::size(gpui::px(570.), gpui::px(430.)));
+    let mut doc =
+        String::from("ˇintro target\n\n| A | B | C | D | E |\n| --- | --- | --- | --- | --- |\n");
+    for i in 0..30 {
+        if i == 25 {
+            doc.push_str("| col_a_long_text_123456 | col_b_long_text_123456 | col_c_long_text_123456 | col_d_long_text_123456 | far_right target |\n");
+        } else {
+            doc.push_str(&format!(
+                "| row_{i}_aaaaaaaaaaaaaa | row_{i}_bbbbbbbbbbbbbb | row_{i}_cccccccccccccc | row_{i}_dddddddddddddd | row_{i}_eeeeeeeeeeeeee |\n"
+            ));
+        }
+    }
+    doc.push_str("\nmiddle target\n\n| T2 |\n| --- |\n| second target |\n");
+    cx.set_state(&doc);
+    cx.executor().run_until_parked();
+
+    let table_ids = cx.update_editor(|editor, _, cx| {
+        let snapshot = editor.buffer().read(cx).snapshot(cx);
+        editor
+            .addon::<LivePreviewAddon>()
+            .unwrap()
+            .table_search
+            .mounted_table_ids_in_order(&snapshot)
+    });
+    assert_eq!(table_ids.len(), 2);
+    let (table1, table2) = (table_ids[0], table_ids[1]);
+
+    let matches = run_editor_search(
+        &mut cx,
+        project::search::SearchQuery::text(
+            "target",
+            false,
+            false,
+            false,
+            Default::default(),
+            Default::default(),
+            false,
+            None,
+        )
+        .unwrap(),
+    )
+    .await;
+    assert_eq!(matches.len(), 4, "intro + table1 + middle + table2");
+
+    // Activate match in table1 (far right, row 25): should scroll both vertically and horizontally
+    // while keeping the table block ID stable.
+    cx.update_editor(|editor, window, cx| {
+        editor.update_matches(&matches, Some(1), SearchToken::default(), window, cx);
+        editor.activate_match(1, &matches, SearchToken::default(), window, cx);
+    });
+    cx.cx.update(|window, _| window.refresh());
+    cx.executor().run_until_parked();
+    cx.cx.update(|window, _| window.refresh());
+    cx.executor().run_until_parked();
+
+    assert_eq!(
+        cx.update_editor(|editor, _, _| {
+            editor
+                .addon::<LivePreviewAddon>()
+                .unwrap()
+                .table_search
+                .mounted_table_ids()
+        }),
+        vec![table1, table2],
+        "activating a table match must preserve mounted table block IDs"
+    );
+    assert_eq!(cell_highlights(&mut cx, table1, (26, 4))[0].2, Some(0..1));
+    assert_eq!(cell_highlights(&mut cx, table2, (1, 0))[0].2, None);
+
+    let scroll_y_centered = cx.update_editor(|editor, _, cx| editor.scroll_position(cx).y);
+    assert!(
+        scroll_y_centered > 0.0,
+        "vertical scroll should move down into tall table, got {scroll_y_centered}"
+    );
+    let h_offset_after_table1 = cx.update_editor(|editor, _, _| {
+        editor
+            .addon::<LivePreviewAddon>()
+            .unwrap()
+            .table_search
+            .table_scroll_offset(table1)
+            .expect("table1 scroll offset")
+            .x
+    });
+    assert!(
+        h_offset_after_table1 < gpui::px(0.),
+        "horizontal scroll should reveal far-right column, got {h_offset_after_table1:?}"
+    );
+
+    // Manually scroll away and send an identical passive update: manual scroll must be preserved.
+    cx.update_editor(|editor, window, cx| {
+        editor.set_scroll_position(gpui::point(0., 2.0), window, cx);
+        editor.update_matches(&matches, Some(1), SearchToken::default(), window, cx);
+    });
+    cx.cx.update(|window, _| window.refresh());
+    cx.executor().run_until_parked();
+    let scroll_y_after_passive = cx.update_editor(|editor, _, cx| editor.scroll_position(cx).y);
+    assert!(
+        (scroll_y_after_passive - 2.0).abs() < 0.01,
+        "passive update must preserve manual scroll position, got {scroll_y_after_passive}"
+    );
+
+    // Activate match in prose (index 2): supersedes any pending table reveal and clears table active spans.
+    cx.update_editor(|editor, window, cx| {
+        editor.update_matches(&matches, Some(2), SearchToken::default(), window, cx);
+        editor.activate_match(2, &matches, SearchToken::default(), window, cx);
+    });
+    assert!(!cx.update_editor(|editor, _, _| {
+        editor
+            .addon::<LivePreviewAddon>()
+            .unwrap()
+            .table_search
+            .has_pending_reveal()
+    }));
+    assert_eq!(cell_highlights(&mut cx, table1, (26, 4))[0].2, None);
+
+    // Navigate to table2 (index 3) and wrap back to intro (index 0).
+    cx.update_editor(|editor, window, cx| {
+        editor.update_matches(&matches, Some(3), SearchToken::default(), window, cx);
+        editor.activate_match(3, &matches, SearchToken::default(), window, cx);
+    });
+    assert_eq!(cell_highlights(&mut cx, table2, (1, 0))[0].2, Some(0..1));
+
+    // Also test center_on_match = false (fit mode) on table1 activation.
+    cx.cx.update(|_, cx| {
+        SettingsStore::update_global(cx, |store, cx| {
+            store.update_user_settings(cx, |content| {
+                content.editor.search = Some(settings::SearchSettingsContent {
+                    center_on_match: Some(false),
+                    ..Default::default()
+                });
+            });
+        });
+    });
+    cx.update_editor(|editor, window, cx| {
+        editor.set_scroll_position(gpui::point(0., 0.), window, cx);
+        editor.update_matches(&matches, Some(1), SearchToken::default(), window, cx);
+        editor.activate_match(1, &matches, SearchToken::default(), window, cx);
+    });
+    cx.cx.update(|window, _| window.refresh());
+    cx.executor().run_until_parked();
+    assert!(!cx.update_editor(|editor, _, _| {
+        editor
+            .addon::<LivePreviewAddon>()
+            .unwrap()
+            .table_search
+            .has_pending_reveal()
+    }));
+    let scroll_y_fit = cx.update_editor(|editor, _, cx| editor.scroll_position(cx).y);
+    assert!(
+        scroll_y_fit > 0.0,
+        "fit mode should still scroll target into view, got {scroll_y_fit}"
+    );
+}
+
+#[gpui::test]
+async fn test_table_search_stale_layout_callbacks_rejected_across_activation_and_edit(
+    cx: &mut TestAppContext,
+) {
+    let mut cx = markdown_test_context(cx).await;
+    cx.set_state("ˇprose\n\n| Col |\n| --- |\n| needle |\n");
+    cx.executor().run_until_parked();
+    let block_id = first_mounted_table(&mut cx);
+
+    let matches = run_editor_search(
+        &mut cx,
+        project::search::SearchQuery::text(
+            "needle",
+            false,
+            false,
+            false,
+            Default::default(),
+            Default::default(),
+            false,
+            None,
+        )
+        .unwrap(),
+    )
+    .await;
+    assert_eq!(matches.len(), 1);
+
+    // 1. Hold a callback context across a repeated activation, and across an edit above a reused table:
+    // stale activation_id and stale edit_epoch must both be rejected before consuming the request.
+    let fake_bounds = vec![vec![gpui::Bounds::new(
+        gpui::point(gpui::px(10.), gpui::px(500.)),
+        gpui::size(gpui::px(50.), gpui::px(20.)),
+    )]];
+    cx.update_editor(|editor, window, cx| {
+        editor.update_matches(&matches, Some(0), SearchToken::default(), window, cx);
+        editor.activate_match(0, &matches, SearchToken::default(), window, cx);
+        let edit_epoch = table_search::current_edit_epoch(editor, cx);
+        let stale_act_ctx = editor
+            .addon::<LivePreviewAddon>()
+            .unwrap()
+            .table_search
+            .layout_context(block_id, edit_epoch);
+
+        editor.activate_match(0, &matches, SearchToken::default(), window, cx);
+        let current_act_ctx = editor
+            .addon::<LivePreviewAddon>()
+            .unwrap()
+            .table_search
+            .layout_context(block_id, edit_epoch);
+        assert_ne!(stale_act_ctx.activation_id, current_act_ctx.activation_id);
+
+        table_search::handle_piece_highlights_layout(
+            editor,
+            stale_act_ctx,
+            (1, 0),
+            0,
+            &fake_bounds,
+            window,
+            cx,
+        );
+        assert!(
+            editor
+                .addon::<LivePreviewAddon>()
+                .unwrap()
+                .table_search
+                .has_pending_reveal(),
+            "stale activation callback must not consume the newer pending reveal"
+        );
+
+        // Edit prose above the reused table advances edit_epoch and rejects the pre-edit callback.
+        editor.edit(
+            [(
+                MultiBufferOffset(0)..MultiBufferOffset(0),
+                "inserted above\n",
+            )],
+            cx,
+        );
+        table_search::handle_piece_highlights_layout(
+            editor,
+            current_act_ctx,
+            (1, 0),
+            0,
+            &fake_bounds,
+            window,
+            cx,
+        );
+        assert!(
+            editor
+                .addon::<LivePreviewAddon>()
+                .unwrap()
+                .table_search
+                .has_pending_reveal(),
+            "stale edit_epoch callback must be rejected after a buffer edit"
+        );
+
+        // Current layout context after edit consumes the request cleanly.
+        let post_edit_epoch = table_search::current_edit_epoch(editor, cx);
+        let post_edit_ctx = editor
+            .addon::<LivePreviewAddon>()
+            .unwrap()
+            .table_search
+            .layout_context(block_id, post_edit_epoch);
+        assert_ne!(post_edit_ctx.edit_epoch, current_act_ctx.edit_epoch);
+        table_search::handle_piece_highlights_layout(
+            editor,
+            post_edit_ctx,
+            (1, 0),
+            0,
+            &fake_bounds,
+            window,
+            cx,
+        );
+        assert!(
+            !editor
+                .addon::<LivePreviewAddon>()
+                .unwrap()
+                .table_search
+                .has_pending_reveal(),
+            "current layout callback should consume the pending reveal"
+        );
+    });
+}
+
+#[gpui::test]
+async fn test_contract_editor_addon_buffer_search_hook(cx: &mut TestAppContext) {
+    let mut cx = markdown_test_context(cx).await;
+    cx.set_state("ˇone two one\n");
+    cx.executor().run_until_parked();
+
+    let events: Arc<Mutex<Vec<&'static str>>> = Arc::new(Mutex::new(Vec::new()));
+    struct ContractAddon(Arc<Mutex<Vec<&'static str>>>);
+    impl editor::Addon for ContractAddon {
+        fn on_buffer_search_event(
+            &mut self,
+            event: &editor::BufferSearchEvent<'_>,
+            _: &mut Editor,
+            _: &mut Window,
+            _: &mut Context<Editor>,
+        ) {
+            let tag = match event {
+                editor::BufferSearchEvent::SearchStarted { .. } => "started",
+                editor::BufferSearchEvent::MatchesUpdated { .. } => "updated",
+                editor::BufferSearchEvent::MatchActivated { .. } => "activated",
+                editor::BufferSearchEvent::MatchesCleared => "cleared",
+            };
+            self.0.lock().unwrap().push(tag);
+        }
+        fn to_any(&self) -> &dyn std::any::Any {
+            self
+        }
+    }
+
+    cx.update_editor(|editor, _, _| {
+        editor.register_addon(ContractAddon(events.clone()));
+    });
+
+    let matches = run_editor_search(
+        &mut cx,
+        project::search::SearchQuery::text(
+            "one",
+            false,
+            false,
+            false,
+            Default::default(),
+            Default::default(),
+            false,
+            None,
+        )
+        .unwrap(),
+    )
+    .await;
+    cx.update_editor(|editor, window, cx| {
+        editor.update_matches(&matches, Some(0), SearchToken::default(), window, cx);
+        editor.activate_match(0, &matches, SearchToken::default(), window, cx);
+        editor.clear_matches(window, cx);
+    });
+
+    assert_eq!(
+        *events.lock().unwrap(),
+        vec!["started", "updated", "activated", "cleared"]
+    );
+}
+
+#[gpui::test]
+async fn test_table_search_fit_mode_reverse_navigation_preserves_visible_match_and_centering_centers(
+    cx: &mut TestAppContext,
+) {
+    let mut cx = markdown_test_context(cx).await;
+    cx.cx
+        .simulate_resize(gpui::size(gpui::px(570.), gpui::px(430.)));
+    let mut doc = String::from("ˇintro\n\n| Row | Text |\n| --- | --- |\n");
+    for i in 0..40 {
+        if i == 34 || i == 37 {
+            doc.push_str(&format!("| {i} | needle_{i} |\n"));
+        } else {
+            doc.push_str(&format!("| {i} | filler_{i} |\n"));
+        }
+    }
+    cx.set_state(&doc);
+    cx.executor().run_until_parked();
+
+    let matches = run_editor_search(
+        &mut cx,
+        project::search::SearchQuery::text(
+            "needle",
+            false,
+            false,
+            false,
+            Default::default(),
+            Default::default(),
+            false,
+            None,
+        )
+        .unwrap(),
+    )
+    .await;
+    assert_eq!(matches.len(), 2);
+
+    // 1. Fit mode (center_on_match = false): activate match 1 (row 37), then reverse-navigate
+    // to match 0 (row 34, already visible in the viewport). The scroll position must not move.
+    cx.cx.update(|_, cx| {
+        SettingsStore::update_global(cx, |store, cx| {
+            store.update_user_settings(cx, |content| {
+                content.editor.search = Some(settings::SearchSettingsContent {
+                    center_on_match: Some(false),
+                    ..Default::default()
+                });
+            });
+        });
+    });
+
+    cx.update_editor(|editor, window, cx| {
+        editor.update_matches(&matches, Some(1), SearchToken::default(), window, cx);
+        editor.activate_match(1, &matches, SearchToken::default(), window, cx);
+    });
+    cx.cx.update(|window, _| window.refresh());
+    cx.executor().run_until_parked();
+    cx.cx.update(|window, _| window.refresh());
+    cx.executor().run_until_parked();
+
+    let scroll_y_at_second = cx.update_editor(|editor, _, cx| {
+        assert!(
+            !editor::EditorSettings::get_global(cx)
+                .search
+                .center_on_match
+        );
+        editor.scroll_position(cx).y
+    });
+    assert!(
+        scroll_y_at_second > 0.0,
+        "should have scrolled down to row 37, got {scroll_y_at_second}"
+    );
+    let bounds_at_second = cx.update_editor(|editor, _, _| {
+        (
+            *editor.last_bounds().unwrap(),
+            editor
+                .addon::<LivePreviewAddon>()
+                .unwrap()
+                .table_search
+                .last_revealed_target_bounds(),
+        )
+    });
+
+    // Reverse navigate to row 34, which is only 3 rows above row 37 and already visible.
+    cx.update_editor(|editor, window, cx| {
+        editor.update_matches(&matches, Some(0), SearchToken::default(), window, cx);
+        editor.activate_match(0, &matches, SearchToken::default(), window, cx);
+    });
+    cx.cx.update(|window, _| window.refresh());
+    cx.executor().run_until_parked();
+
+    let (scroll_y_after_reverse, bounds_after_reverse) = cx.update_editor(|editor, _, cx| {
+        (
+            editor.scroll_position(cx).y,
+            editor
+                .addon::<LivePreviewAddon>()
+                .unwrap()
+                .table_search
+                .last_revealed_target_bounds(),
+        )
+    });
+    assert!(
+        (scroll_y_after_reverse - scroll_y_at_second).abs() < 0.01,
+        "reverse navigation in fit mode must not move an already-visible match: \
+         before={scroll_y_at_second}, after={scroll_y_after_reverse}, \
+         bounds_at_second={bounds_at_second:?}, bounds_after_reverse={bounds_after_reverse:?}"
+    );
+
+    // 2. Centering enabled (center_on_match = true): activating match 0 centers it in the viewport.
+    cx.cx.update(|_, cx| {
+        SettingsStore::update_global(cx, |store, cx| {
+            store.update_user_settings(cx, |content| {
+                content.editor.search = Some(settings::SearchSettingsContent {
+                    center_on_match: Some(true),
+                    ..Default::default()
+                });
+            });
+        });
+    });
+    cx.update_editor(|editor, window, cx| {
+        editor.set_scroll_position(gpui::point(0., 0.), window, cx);
+        editor.update_matches(&matches, Some(0), SearchToken::default(), window, cx);
+        editor.activate_match(0, &matches, SearchToken::default(), window, cx);
+    });
+    cx.cx.update(|window, _| window.refresh());
+    cx.executor().run_until_parked();
+    cx.cx.update(|window, _| window.refresh());
+    cx.executor().run_until_parked();
+
+    // Activate again now that it's on screen so `last_revealed_target_bounds` reflects the centered position.
+    cx.update_editor(|editor, window, cx| {
+        editor.activate_match(0, &matches, SearchToken::default(), window, cx);
+    });
+    cx.cx.update(|window, _| window.refresh());
+    cx.executor().run_until_parked();
+
+    let (viewport, target_bounds) = cx.update_editor(|editor, _, _| {
+        let viewport = *editor.last_bounds().expect("editor bounds");
+        let target = editor
+            .addon::<LivePreviewAddon>()
+            .unwrap()
+            .table_search
+            .last_revealed_target_bounds()
+            .expect("revealed target bounds");
+        (viewport, target)
+    });
+    assert!(
+        (target_bounds.center().y - viewport.center().y).abs() < gpui::px(25.),
+        "centered match should land near viewport center: target={target_bounds:?}, viewport={viewport:?}"
+    );
+
+    // 3. Fit mode with a table just below the viewport (row 20): scrolling must be minimal
+    // (bringing the table into the bottom of the viewport rather than aligning it at the top).
+    cx.cx.update(|_, cx| {
+        SettingsStore::update_global(cx, |store, cx| {
+            store.update_user_settings(cx, |content| {
+                content.editor.search = Some(settings::SearchSettingsContent {
+                    center_on_match: Some(false),
+                    ..Default::default()
+                });
+            });
+        });
+    });
+    let mut below_doc = String::from("ˇtop\n");
+    for i in 1..20 {
+        below_doc.push_str(&format!("line {i}\n"));
+    }
+    below_doc.push_str("| Col |\n| --- |\n| last |\n\n");
+    for i in 0..50 {
+        below_doc.push_str(&format!("after {i}\n\n"));
+    }
+    cx.set_state(&below_doc);
+    cx.executor().run_until_parked();
+
+    let below_matches = run_editor_search(
+        &mut cx,
+        project::search::SearchQuery::text(
+            "last",
+            false,
+            false,
+            false,
+            Default::default(),
+            Default::default(),
+            false,
+            None,
+        )
+        .unwrap(),
+    )
+    .await;
+    assert_eq!(below_matches.len(), 1);
+    cx.update_editor(|editor, window, cx| {
+        editor.set_scroll_position(gpui::point(0., 0.), window, cx);
+        editor.update_matches(&below_matches, Some(0), SearchToken::default(), window, cx);
+        editor.activate_match(0, &below_matches, SearchToken::default(), window, cx);
+    });
+    for _ in 0..3 {
+        cx.cx.update(|window, _| window.refresh());
+        cx.executor().run_until_parked();
+    }
+    let (below_pending, below_scroll_y) = cx.update_editor(|editor, _, cx| {
+        (
+            editor
+                .addon::<LivePreviewAddon>()
+                .unwrap()
+                .table_search
+                .has_pending_reveal(),
+            editor.scroll_position(cx).y,
+        )
+    });
+    assert!(
+        !below_pending,
+        "fit-mode reveal for table just below viewport must complete"
+    );
+    assert!(
+        below_scroll_y > 0.0 && below_scroll_y < 10.0,
+        "fit mode should scroll only enough to fit the match (expected < 10 rows, not 20), got {below_scroll_y}"
+    );
+}
+
+async fn activate_two_table_regex_case(
+    cx: &mut EditorTestContext,
+    doc: &str,
+    pattern: &str,
+    reset_scroll: bool,
+    refreshes: usize,
+) -> (CustomBlockId, CustomBlockId) {
+    cx.set_state(doc);
+    cx.executor().run_until_parked();
+
+    let table_ids = cx.update_editor(|editor, _, cx| {
+        let snapshot = editor.buffer().read(cx).snapshot(cx);
+        editor
+            .addon::<LivePreviewAddon>()
+            .unwrap()
+            .table_search
+            .mounted_table_ids_in_order(&snapshot)
+    });
+    assert_eq!(table_ids.len(), 2);
+
+    let matches = run_editor_search(
+        cx,
+        project::search::SearchQuery::regex(
+            pattern,
+            false,
+            false,
+            false,
+            false,
+            Default::default(),
+            Default::default(),
+            false,
+            None,
+        )
+        .unwrap(),
+    )
+    .await;
+    assert_eq!(matches.len(), 1);
+
+    cx.update_editor(|editor, window, cx| {
+        if reset_scroll {
+            editor.set_scroll_position(gpui::point(0., 0.), window, cx);
+        }
+        editor.update_matches(&matches, Some(0), SearchToken::default(), window, cx);
+        editor.activate_match(0, &matches, SearchToken::default(), window, cx);
+    });
+    for _ in 0..refreshes {
+        cx.cx.update(|window, _| window.refresh());
+        cx.executor().run_until_parked();
+    }
+
+    (table_ids[0], table_ids[1])
+}
+
+#[gpui::test]
+async fn test_table_search_multiline_regex_spanning_two_tables_reveals_in_buffer_order(
+    cx: &mut TestAppContext,
+) {
+    // Case 1: Both tables have visible fragments -> first table in buffer order must win deterministically.
+    let mut cx = markdown_test_context(cx).await;
+    let (table1, _table2) = activate_two_table_regex_case(
+        &mut cx,
+        "ˇtop\n\n\
+         | A |\n\
+         | --- |\n\
+         | first |\n\n\
+         middle\n\n\
+         | B |\n\
+         | --- |\n\
+         | last |\n",
+        r"first[^\n]*\n(?:[^\n]*\n)*[^\n]*last",
+        false,
+        1,
+    )
+    .await;
+
+    assert_eq!(
+        cx.update_editor(|editor, _, _| {
+            editor
+                .addon::<LivePreviewAddon>()
+                .unwrap()
+                .table_search
+                .last_revealed_block_id()
+        }),
+        Some(table1),
+        "regex spanning two tables with visible text in both must reveal the first table"
+    );
+
+    // Case 2: First table's fragment is hidden (URL), second table's fragment is visible ->
+    // reveal must wait for table 1's hidden classification and then choose table 2.
+    let (_table1_hidden, table2_visible) = activate_two_table_regex_case(
+        &mut cx,
+        "ˇtop\n\n\
+         | A |\n\
+         | --- |\n\
+         | [link](https://hidden.first) |\n\n\
+         middle\n\n\
+         | B |\n\
+         | --- |\n\
+         | visible_last |\n",
+        r"hidden\.first[^\n]*\n(?:[^\n]*\n)*[^\n]*visible_last",
+        false,
+        1,
+    )
+    .await;
+
+    assert_eq!(
+        cx.update_editor(|editor, _, _| {
+            editor
+                .addon::<LivePreviewAddon>()
+                .unwrap()
+                .table_search
+                .last_revealed_block_id()
+        }),
+        Some(table2_visible),
+        "when first table's fragment is hidden and second table's is visible, reveal must choose the second table"
+    );
+
+    // Case 3: Distant tables separated by 70 paragraphs, first table visible with hidden URL,
+    // second table offscreen with visible text -> must bring second table into layout and reveal it.
+    cx.cx
+        .simulate_resize(gpui::size(gpui::px(570.), gpui::px(430.)));
+    let mut distant_hidden = String::from("ˇtop\n\n| A |\n| --- |\n| [link](https://first) |\n\n");
+    for i in 0..70 {
+        distant_hidden.push_str(&format!("para {i}\n\n"));
+    }
+    distant_hidden.push_str("| B |\n| --- |\n| last |\n");
+    let (_distant_table1, distant_table2) = activate_two_table_regex_case(
+        &mut cx,
+        &distant_hidden,
+        r"first[^\n]*\n(?:[^\n]*\n)*[^\n]*last",
+        true,
+        4,
+    )
+    .await;
+
+    let (has_pending, revealed_id, scroll_y) = cx.update_editor(|editor, _, cx| {
+        let state = &editor.addon::<LivePreviewAddon>().unwrap().table_search;
+        (
+            state.has_pending_reveal(),
+            state.last_revealed_block_id(),
+            editor.scroll_position(cx).y,
+        )
+    });
+    assert!(
+        !has_pending,
+        "reveal must not remain pending for distant second table"
+    );
+    assert_eq!(revealed_id, Some(distant_table2));
+    assert!(scroll_y > 0.0, "should scroll down to distant second table");
+
+    // Case 4: Distant tables both starting below the viewport with visible text in both ->
+    // must reveal the first table even if native autoscroll landed on the second table.
+    let mut both_offscreen = String::from("ˇtop\n\n");
+    for i in 0..30 {
+        both_offscreen.push_str(&format!("lead {i}\n\n"));
+    }
+    both_offscreen.push_str("| A |\n| --- |\n| first |\n\n");
+    for i in 0..70 {
+        both_offscreen.push_str(&format!("between {i}\n\n"));
+    }
+    both_offscreen.push_str("| B |\n| --- |\n| last |\n");
+    let (offscreen_table1, _offscreen_table2) = activate_two_table_regex_case(
+        &mut cx,
+        &both_offscreen,
+        r"first[^\n]*\n(?:[^\n]*\n)*[^\n]*last",
+        true,
+        4,
+    )
+    .await;
+
+    let (has_pending, revealed_id, scroll_y) = cx.update_editor(|editor, _, cx| {
+        let state = &editor.addon::<LivePreviewAddon>().unwrap().table_search;
+        (
+            state.has_pending_reveal(),
+            state.last_revealed_block_id(),
+            editor.scroll_position(cx).y,
+        )
+    });
+    assert!(
+        !has_pending,
+        "reveal must not remain pending when both tables start offscreen"
+    );
+    assert_eq!(revealed_id, Some(offscreen_table1));
+    assert!(scroll_y > 0.0, "should scroll down to first table");
+
+    // Case 5: Both tables initially offscreen (70 paragraphs before table 1, 70 before table 2),
+    // with a hidden URL in table 1 and visible `last` in table 2 -> must not reuse stale bounds
+    // from an earlier viewport and must land table 2's rendered text inside the viewport.
+    let mut both_offscreen_hidden = String::from("ˇtop\n\n");
+    for i in 0..70 {
+        both_offscreen_hidden.push_str(&format!("lead {i}\n\n"));
+    }
+    both_offscreen_hidden.push_str("| A |\n| --- |\n| [link](https://first) |\n\n");
+    for i in 0..70 {
+        both_offscreen_hidden.push_str(&format!("mid {i}\n\n"));
+    }
+    both_offscreen_hidden.push_str("| B |\n| --- |\n| last |\n");
+    let (_hidden_t1, visible_t2) = activate_two_table_regex_case(
+        &mut cx,
+        &both_offscreen_hidden,
+        r"first[^\n]*\n(?:[^\n]*\n)*[^\n]*last",
+        true,
+        5,
+    )
+    .await;
+
+    let (has_pending, revealed_id, scroll_y, table2_row, visible_lines) =
+        cx.update_editor(|editor, _, cx| {
+            let state = &editor.addon::<LivePreviewAddon>().unwrap().table_search;
+            (
+                state.has_pending_reveal(),
+                state.last_revealed_block_id(),
+                editor.scroll_position(cx).y,
+                editor.row_for_block(visible_t2, cx).expect("table 2 row").0 as f64,
+                editor.visible_line_count().unwrap_or(0.0),
+            )
+        });
+    assert!(
+        !has_pending,
+        "hidden-first offscreen two-table reveal must clear"
+    );
+    assert_eq!(revealed_id, Some(visible_t2));
+    assert!(
+        scroll_y <= table2_row + 2.0 && table2_row < scroll_y + visible_lines,
+        "viewport must contain table 2 (row {table2_row}) within [{scroll_y}, {}), got scroll_y={scroll_y}",
+        scroll_y + visible_lines
+    );
+
+    // Case 6: Match starting on table 1's closing pipe, spanning 70 paragraphs to table 2's `last` ->
+    // table 1 has no mapped text or matched cell, so activation must immediately target table 2.
+    let mut closing_pipe_doc = String::from("ˇintro\n\n| A |\n| --- |\n| one |\n\n");
+    closing_pipe_doc.push_str(&"middle\n\n".repeat(70));
+    closing_pipe_doc.push_str("| B |\n| --- |\n| last |\n");
+    let (_pipe_t1, pipe_t2) = activate_two_table_regex_case(
+        &mut cx,
+        &closing_pipe_doc,
+        r"\|\n\nmiddle\n(?:[^\n]*\n)*[^\n]*last",
+        true,
+        4,
+    )
+    .await;
+
+    let (has_pending, revealed_id, scroll_y, pipe_t2_row) = cx.update_editor(|editor, _, cx| {
+        let state = &editor.addon::<LivePreviewAddon>().unwrap().table_search;
+        (
+            state.has_pending_reveal(),
+            state.last_revealed_block_id(),
+            editor.scroll_position(cx).y,
+            editor.row_for_block(pipe_t2, cx).expect("table 2 row").0 as f64,
+        )
+    });
+    assert!(
+        !has_pending,
+        "closing-pipe regex spanning to table 2 must clear on first activation"
+    );
+    assert_eq!(revealed_id, Some(pipe_t2));
+    assert!(
+        (scroll_y - pipe_t2_row).abs() < 25.0,
+        "viewport must reach table 2 (row {pipe_t2_row}), got scroll_y={scroll_y}"
+    );
+}
+
+#[gpui::test]
+async fn test_table_search_unfolding_prose_above_table_uses_post_unfold_row(
+    cx: &mut TestAppContext,
+) {
+    let mut cx = markdown_test_context(cx).await;
+    cx.cx
+        .simulate_resize(gpui::size(gpui::px(570.), gpui::px(430.)));
+
+    let mut doc = String::from("ˇintro\n\n");
+    for i in 0..10 {
+        doc.push_str(&format!("pre {i}\n\n"));
+    }
+    let fold_start_offset = doc.len();
+    doc.push_str("begin\n\n");
+    for i in 0..70 {
+        doc.push_str(&format!("folded {i}\n\n"));
+    }
+    let fold_end_offset = doc.len().saturating_sub(2);
+    doc.push_str("| Col |\n| --- |\n| last |\n");
+    cx.set_state(&doc);
+    cx.executor().run_until_parked();
+
+    let table_id = first_mounted_table(&mut cx);
+    cx.update_editor(|editor, window, cx| {
+        editor.fold_ranges(
+            vec![MultiBufferOffset(fold_start_offset)..MultiBufferOffset(fold_end_offset)],
+            false,
+            window,
+            cx,
+        );
+    });
+    cx.executor().run_until_parked();
+
+    let matches = run_editor_search(
+        &mut cx,
+        project::search::SearchQuery::regex(
+            r"begin[^\n]*\n(?:[^\n]*\n)*[^\n]*last",
+            false,
+            false,
+            false,
+            false,
+            Default::default(),
+            Default::default(),
+            false,
+            None,
+        )
+        .unwrap(),
+    )
+    .await;
+    assert_eq!(matches.len(), 1);
+
+    cx.update_editor(|editor, window, cx| {
+        editor.set_scroll_position(gpui::point(0., 0.), window, cx);
+        editor.update_matches(&matches, Some(0), SearchToken::default(), window, cx);
+        editor.activate_match(0, &matches, SearchToken::default(), window, cx);
+    });
+    for _ in 0..4 {
+        cx.cx.update(|window, _| window.refresh());
+        cx.executor().run_until_parked();
+    }
+
+    let (has_pending, revealed_id, scroll_y, table_row) = cx.update_editor(|editor, _, cx| {
+        let state = &editor.addon::<LivePreviewAddon>().unwrap().table_search;
+        (
+            state.has_pending_reveal(),
+            state.last_revealed_block_id(),
+            editor.scroll_position(cx).y,
+            editor.row_for_block(table_id, cx).expect("table row").0 as f64,
+        )
+    });
+    assert!(
+        !has_pending,
+        "unfolding prose above table must still resolve and clear reveal on first activation"
+    );
+    assert_eq!(revealed_id, Some(table_id));
+    assert!(
+        table_row > 100.0,
+        "table should have moved down after unfolding prose, got row {table_row}"
+    );
+    assert!(
+        (scroll_y - table_row).abs() < 25.0,
+        "viewport must scroll to post-unfold table row {table_row}, got scroll_y={scroll_y}"
+    );
+}
+
+#[gpui::test]
+async fn test_table_search_subpixel_viewport_edge_boundaries(cx: &mut TestAppContext) {
+    let mut cx = markdown_test_context(cx).await;
+    cx.cx
+        .simulate_resize(gpui::size(gpui::px(570.), gpui::px(430.)));
+
+    let mut doc = String::from("ˇtop\n");
+    for i in 1..22 {
+        doc.push_str(&format!("line {i}\n"));
+    }
+    doc.push_str("| Col |\n| --- |\n| needle |\n\n");
+    for i in 0..40 {
+        doc.push_str(&format!("tail {i}\n"));
+    }
+    cx.set_state(&doc);
+    cx.executor().run_until_parked();
+
+    let table_id = first_mounted_table(&mut cx);
+    let matches = run_editor_search(
+        &mut cx,
+        project::search::SearchQuery::text(
+            "needle",
+            false,
+            false,
+            false,
+            Default::default(),
+            Default::default(),
+            false,
+            None,
+        )
+        .unwrap(),
+    )
+    .await;
+    assert_eq!(matches.len(), 1);
+
+    // Bottom edge: scroll_top + visible_lines is 0.01 rows past block_start,
+    // which pixel-snapping can round out of the painted block range.
+    let (block_start, block_end, visible_lines) = cx.update_editor(|editor, _, cx| {
+        let row = editor.row_for_block(table_id, cx).unwrap().0 as f64;
+        let height = editor
+            .display_snapshot(cx)
+            .block_for_id(BlockId::Custom(table_id))
+            .unwrap()
+            .height() as f64;
+        (row, row + height, editor.visible_line_count().unwrap())
+    });
+
+    let bottom_edge_scroll = (block_start - visible_lines + 0.01).max(0.0);
+    cx.update_editor(|editor, window, cx| {
+        editor.set_scroll_position(gpui::point(0., bottom_edge_scroll), window, cx);
+        editor.update_matches(&matches, Some(0), SearchToken::default(), window, cx);
+        editor.activate_match(0, &matches, SearchToken::default(), window, cx);
+    });
+    for _ in 0..4 {
+        cx.cx.update(|window, _| window.refresh());
+        cx.executor().run_until_parked();
+    }
+    let (bottom_pending, bottom_scroll) = cx.update_editor(|editor, _, cx| {
+        (
+            editor
+                .addon::<LivePreviewAddon>()
+                .unwrap()
+                .table_search
+                .has_pending_reveal(),
+            editor.scroll_position(cx).y,
+        )
+    });
+    assert!(
+        !bottom_pending,
+        "bottom sub-pixel viewport edge must not strand pending_reveal"
+    );
+    assert!(
+        (bottom_scroll - bottom_edge_scroll).abs() > 0.1,
+        "bottom edge activation must scroll past sub-pixel boundary"
+    );
+
+    // Top edge: scroll_top is 0.01 rows above block_end, which pixel-snapping rounds to block_end.
+    let top_edge_scroll = (block_end - 0.01).max(0.0);
+    cx.update_editor(|editor, window, cx| {
+        editor.set_scroll_position(gpui::point(0., top_edge_scroll), window, cx);
+        editor.activate_match(0, &matches, SearchToken::default(), window, cx);
+    });
+    for _ in 0..4 {
+        cx.cx.update(|window, _| window.refresh());
+        cx.executor().run_until_parked();
+    }
+    let (top_pending, top_scroll) = cx.update_editor(|editor, _, cx| {
+        (
+            editor
+                .addon::<LivePreviewAddon>()
+                .unwrap()
+                .table_search
+                .has_pending_reveal(),
+            editor.scroll_position(cx).y,
+        )
+    });
+    assert!(
+        !top_pending,
+        "top sub-pixel viewport edge must not strand pending_reveal"
+    );
+    assert!(
+        top_scroll < top_edge_scroll - 0.1,
+        "top edge activation must scroll up past sub-pixel boundary: before={top_edge_scroll}, after={top_scroll}"
+    );
+}
+
+#[gpui::test]
+async fn test_table_search_replace_next_in_tall_table_scrolls_to_next_match(
+    cx: &mut TestAppContext,
+) {
+    let mut cx = markdown_test_context(cx).await;
+    cx.cx
+        .simulate_resize(gpui::size(gpui::px(570.), gpui::px(430.)));
+
+    let mut doc = String::from("ˇintro\n\n| Row | Val |\n| --- | --- |\n");
+    for i in 0..45 {
+        if i == 0 || i == 42 {
+            doc.push_str(&format!("| {i} | foo |\n"));
+        } else {
+            doc.push_str(&format!("| {i} | filler_{i} |\n"));
+        }
+    }
+    cx.set_state(&doc);
+    cx.executor().run_until_parked();
+
+    let query = project::search::SearchQuery::text(
+        "foo",
+        false,
+        false,
+        false,
+        Default::default(),
+        Default::default(),
+        false,
+        None,
+    )
+    .unwrap()
+    .with_replacement("bar".to_string());
+    let matches = run_editor_search(&mut cx, query.clone()).await;
+    assert_eq!(matches.len(), 2);
+
+    // Activate match 0 (row 0).
+    cx.update_editor(|editor, window, cx| {
+        editor.update_matches(&matches, Some(0), SearchToken::default(), window, cx);
+        editor.activate_match(0, &matches, SearchToken::default(), window, cx);
+    });
+    cx.cx.update(|window, _| window.refresh());
+    cx.executor().run_until_parked();
+
+    // Emulate BufferSearchBar::replace_next: replace match 0 and immediately activate match 1
+    // before the async tree-sitter reparse rebuilds the modified table block.
+    cx.update_editor(|editor, window, cx| {
+        editor.replace(&matches[0], &query, SearchToken::default(), window, cx);
+        editor.update_matches(&matches, Some(1), SearchToken::default(), window, cx);
+        editor.activate_match(1, &matches, SearchToken::default(), window, cx);
+    });
+    for _ in 0..5 {
+        cx.cx.update(|window, _| window.refresh());
+        cx.executor().run_until_parked();
+    }
+
+    // Also deliver the refreshed match list (`[row_42]`, index shifted 1 -> 0).
+    let refreshed = run_editor_search(&mut cx, query).await;
+    assert_eq!(refreshed.len(), 1);
+    cx.update_editor(|editor, window, cx| {
+        editor.update_matches(&refreshed, Some(0), SearchToken::default(), window, cx);
+    });
+    for _ in 0..3 {
+        cx.cx.update(|window, _| window.refresh());
+        cx.executor().run_until_parked();
+    }
+
+    let (has_pending, scroll_y) = cx.update_editor(|editor, _, cx| {
+        (
+            editor
+                .addon::<LivePreviewAddon>()
+                .unwrap()
+                .table_search
+                .has_pending_reveal(),
+            editor.scroll_position(cx).y,
+        )
+    });
+    assert!(
+        !has_pending,
+        "replace_next reveal must survive table rebuild and complete"
+    );
+    assert!(
+        scroll_y > 10.0,
+        "replace_next must scroll down to row 42 after table rebuild, got scroll_y={scroll_y}"
+    );
+}
+
+#[gpui::test]
+async fn test_table_search_dismissed_external_query_without_update_matches(
+    cx: &mut TestAppContext,
+) {
+    let mut cx = markdown_test_context(cx).await;
+    cx.cx
+        .simulate_resize(gpui::size(gpui::px(570.), gpui::px(430.)));
+
+    let mut doc = String::from("ˇtop\n\n");
+    for i in 0..30 {
+        doc.push_str(&format!("para {i}\n\n"));
+    }
+    doc.push_str("| Col |\n| --- |\n| needle |\n");
+    cx.set_state(&doc);
+    cx.executor().run_until_parked();
+
+    let table_id = first_mounted_table(&mut cx);
+    let query = project::search::SearchQuery::text(
+        "needle",
+        false,
+        false,
+        false,
+        Default::default(),
+        Default::default(),
+        false,
+        None,
+    )
+    .unwrap();
+
+    // 1. Dismissed external query lifecycle: clear_matches -> find_matches -> activate_match(0)
+    // WITHOUT calling update_matches.
+    cx.update_editor(|editor, window, cx| {
+        editor.clear_matches(window, cx);
+    });
+    let matches = run_editor_search(&mut cx, query).await;
+    assert_eq!(matches.len(), 1);
+
+    cx.update_editor(|editor, window, cx| {
+        editor.set_scroll_position(gpui::point(0., 0.), window, cx);
+        editor.activate_match(0, &matches, SearchToken::default(), window, cx);
+    });
+    for _ in 0..4 {
+        cx.cx.update(|window, _| window.refresh());
+        cx.executor().run_until_parked();
+    }
+
+    let (has_pending, scroll_y) = cx.update_editor(|editor, _, cx| {
+        (
+            editor
+                .addon::<LivePreviewAddon>()
+                .unwrap()
+                .table_search
+                .has_pending_reveal(),
+            editor.scroll_position(cx).y,
+        )
+    });
+    assert!(
+        !has_pending,
+        "dismissed external query activation must resolve and clear reveal"
+    );
+    assert!(
+        scroll_y > 10.0,
+        "dismissed external query activation must scroll offscreen table into view, got {scroll_y}"
+    );
+    assert!(
+        cell_highlights(&mut cx, table_id, (1, 0))[0].1.is_empty(),
+        "dismissed external query must not leave stray highlights painted on the table"
+    );
+
+    // 2. Late activation after clear_matches (without find_matches) must remain a no-op.
+    cx.update_editor(|editor, window, cx| {
+        editor.clear_matches(window, cx);
+        editor.set_scroll_position(gpui::point(0., 0.), window, cx);
+        editor.activate_match(0, &matches, SearchToken::default(), window, cx);
+    });
+    cx.cx.update(|window, _| window.refresh());
+    cx.executor().run_until_parked();
+    let (late_pending, late_scroll) = cx.update_editor(|editor, _, cx| {
+        (
+            editor
+                .addon::<LivePreviewAddon>()
+                .unwrap()
+                .table_search
+                .has_pending_reveal(),
+            editor.scroll_position(cx).y,
+        )
+    });
+    assert!(!late_pending);
+    assert!(
+        late_scroll.abs() < 0.01,
+        "late activation after clear_matches must not scroll, got {late_scroll}"
+    );
+
+    // 3. Tall wrapped cell (> viewport height) with dismissed Find bar: activating
+    // `needle` at the top vs `ending` at the bottom must measure exact line bounds
+    // (not the 1,000+ px cell) and land at distinct scroll positions with no stray highlights.
+    let mut tall_cell_doc = String::from("ˇtop\n\n");
+    for i in 0..25 {
+        tall_cell_doc.push_str(&format!("para {i}\n\n"));
+    }
+    let filler = "longword ".repeat(220);
+    tall_cell_doc.push_str(&format!("| Col |\n| --- |\n| needle {filler}ending |\n"));
+    cx.set_state(&tall_cell_doc);
+    cx.executor().run_until_parked();
+
+    let tall_table_id = first_mounted_table(&mut cx);
+    let needle_query = project::search::SearchQuery::text(
+        "needle",
+        false,
+        false,
+        false,
+        Default::default(),
+        Default::default(),
+        false,
+        None,
+    )
+    .unwrap();
+    let ending_query = project::search::SearchQuery::text(
+        "ending",
+        false,
+        false,
+        false,
+        Default::default(),
+        Default::default(),
+        false,
+        None,
+    )
+    .unwrap();
+
+    // Activate `needle` at the top of the tall cell without update_matches.
+    cx.update_editor(|editor, window, cx| {
+        editor.clear_matches(window, cx);
+        editor.set_scroll_position(gpui::point(0., 0.), window, cx);
+    });
+    let needle_matches = run_editor_search(&mut cx, needle_query).await;
+    assert_eq!(needle_matches.len(), 1);
+    cx.update_editor(|editor, window, cx| {
+        editor.activate_match(0, &needle_matches, SearchToken::default(), window, cx);
+    });
+    for _ in 0..4 {
+        cx.cx.update(|window, _| window.refresh());
+        cx.executor().run_until_parked();
+    }
+    let (needle_pending, scroll_y_needle, needle_bounds) = cx.update_editor(|editor, _, cx| {
+        let state = &editor.addon::<LivePreviewAddon>().unwrap().table_search;
+        (
+            state.has_pending_reveal(),
+            editor.scroll_position(cx).y,
+            state.last_revealed_target_bounds(),
+        )
+    });
+    assert!(!needle_pending);
+    assert!(
+        cell_highlights(&mut cx, tall_table_id, (1, 0))[0]
+            .1
+            .is_empty(),
+        "dismissed search for `needle` must not leave highlights painted"
+    );
+    let needle_bounds = needle_bounds.expect("needle target bounds");
+    assert!(
+        needle_bounds.size.height < gpui::px(60.),
+        "dismissed search must measure `needle` line bounds, not the entire tall cell: {needle_bounds:?}"
+    );
+
+    // Repeat from the top for `ending` at the bottom of the same tall cell without update_matches.
+    cx.update_editor(|editor, window, cx| {
+        editor.clear_matches(window, cx);
+        editor.set_scroll_position(gpui::point(0., 0.), window, cx);
+    });
+    let ending_matches = run_editor_search(&mut cx, ending_query).await;
+    assert_eq!(ending_matches.len(), 1);
+    cx.update_editor(|editor, window, cx| {
+        editor.activate_match(0, &ending_matches, SearchToken::default(), window, cx);
+    });
+    for _ in 0..4 {
+        cx.cx.update(|window, _| window.refresh());
+        cx.executor().run_until_parked();
+    }
+    let (ending_pending, scroll_y_ending, ending_bounds) = cx.update_editor(|editor, _, cx| {
+        let state = &editor.addon::<LivePreviewAddon>().unwrap().table_search;
+        (
+            state.has_pending_reveal(),
+            editor.scroll_position(cx).y,
+            state.last_revealed_target_bounds(),
+        )
+    });
+    assert!(!ending_pending);
+    assert!(
+        cell_highlights(&mut cx, tall_table_id, (1, 0))[0]
+            .1
+            .is_empty(),
+        "dismissed search for `ending` must not leave highlights painted"
+    );
+    let ending_bounds = ending_bounds.expect("ending target bounds");
+    assert!(
+        ending_bounds.size.height < gpui::px(60.),
+        "dismissed search must measure `ending` line bounds, not the entire tall cell: {ending_bounds:?}"
+    );
+    assert!(
+        scroll_y_ending > scroll_y_needle + 10.0,
+        "`ending` at bottom of tall cell must scroll significantly farther than `needle` at top: \
+         needle={scroll_y_needle}, ending={scroll_y_ending}"
+    );
+}
+
+#[gpui::test]
+async fn test_table_search_activate_match_inside_actively_edited_cell(cx: &mut TestAppContext) {
+    let mut cx = markdown_test_context(cx).await;
+    cx.cx
+        .simulate_resize(gpui::size(gpui::px(570.), gpui::px(430.)));
+
+    let mut doc = String::from("ˇintro\n\n| Row | Val |\n| --- | --- |\n");
+    for i in 0..35 {
+        if i == 30 {
+            doc.push_str(&format!("| {i} | editing_needle |\n"));
+        } else {
+            doc.push_str(&format!("| {i} | filler_{i} |\n"));
+        }
+    }
+    cx.set_state(&doc);
+    cx.executor().run_until_parked();
+
+    let matches = run_editor_search(
+        &mut cx,
+        project::search::SearchQuery::text(
+            "editing_needle",
+            false,
+            false,
+            false,
+            Default::default(),
+            Default::default(),
+            false,
+            None,
+        )
+        .unwrap(),
+    )
+    .await;
+    assert_eq!(matches.len(), 1);
+
+    // Start editing the cell containing `editing_needle`, then scroll back to row 0.
+    let cell_range = cx.update_editor(|editor, _, _| {
+        let addon = editor.addon::<LivePreviewAddon>().unwrap();
+        let block = addon
+            .applied_blocks
+            .iter()
+            .find_map(|b| match &b.kind {
+                BlockRenderKind::Table(structure) => Some(structure.rows[30][1].clone()),
+                _ => None,
+            })
+            .expect("row 30 col 1 cell range");
+        block
+    });
+    let weak_editor = cx.editor.downgrade();
+    cx.cx.update(|window, cx| {
+        start_cell_edit(weak_editor, cell_range, window, cx);
+    });
+    cx.executor().run_until_parked();
+
+    cx.update_editor(|editor, window, cx| {
+        assert!(
+            editor
+                .addon::<LivePreviewAddon>()
+                .unwrap()
+                .active_cell
+                .is_some(),
+            "inline cell editor must be open"
+        );
+        editor.set_scroll_position(gpui::point(0., 0.), window, cx);
+        editor.update_matches(&matches, Some(0), SearchToken::default(), window, cx);
+        editor.activate_match(0, &matches, SearchToken::default(), window, cx);
+    });
+    for _ in 0..4 {
+        cx.cx.update(|window, _| window.refresh());
+        cx.executor().run_until_parked();
+    }
+
+    let (has_pending, scroll_y, cell_still_active) = cx.update_editor(|editor, _, cx| {
+        let addon = editor.addon::<LivePreviewAddon>().unwrap();
+        (
+            addon.table_search.has_pending_reveal(),
+            editor.scroll_position(cx).y,
+            addon.active_cell.is_some(),
+        )
+    });
+    assert!(
+        !has_pending,
+        "match inside an actively edited cell must resolve and consume pending_reveal"
+    );
+    assert!(
+        scroll_y > 10.0,
+        "actively edited cell in row 30 must scroll into view, got scroll_y={scroll_y}"
+    );
+    assert!(
+        cell_still_active,
+        "activating search match must not close the open cell editor"
+    );
+}
+
+#[gpui::test]
+async fn test_table_search_delayed_parse_hidden_url_waits_for_post_parse_cell_bounds(
+    cx: &mut TestAppContext,
+) {
+    let mut cx = markdown_test_context(cx).await;
+    cx.cx
+        .simulate_resize(gpui::size(gpui::px(570.), gpui::px(430.)));
+    cx.cx.update(|_, cx| {
+        SettingsStore::update_global(cx, |store, cx| {
+            store.update_user_settings(cx, |content| {
+                content.editor.search = Some(settings::SearchSettingsContent {
+                    center_on_match: Some(true),
+                    ..Default::default()
+                });
+            });
+        });
+    });
+
+    let long_prose = "word ".repeat(80);
+    let mut doc = String::from("ˇtop\n\n");
+    for i in 0..10 {
+        doc.push_str(&format!("lead {i}\n\n"));
+    }
+    doc.push_str(&format!(
+        "| Col |\n| --- |\n| {long_prose}[link](https://secret.example) |\n\n"
+    ));
+    for i in 0..30 {
+        doc.push_str(&format!("tail {i}\n\n"));
+    }
+    cx.set_state(&doc);
+    cx.executor().run_until_parked();
+
+    let query = project::search::SearchQuery::text(
+        "secret",
+        false,
+        false,
+        false,
+        Default::default(),
+        Default::default(),
+        false,
+        None,
+    )
+    .unwrap();
+    let matches = run_editor_search(&mut cx, query).await;
+    assert_eq!(matches.len(), 1);
+
+    // Toggle Live Preview off and back on so the table mounts freshly with
+    // unparsed Markdown entities (`is_parsing() == true`).
+    let (block_id, is_parsing_initially) = cx.update_editor(|editor, _, cx| {
+        if let Some(addon) = editor.addon_mut::<LivePreviewAddon>() {
+            addon.enabled_override = Some(false);
+        }
+        recompute(editor, cx);
+        if let Some(addon) = editor.addon_mut::<LivePreviewAddon>() {
+            addon.enabled_override = Some(true);
+        }
+        recompute(editor, cx);
+        let state = &editor.addon::<LivePreviewAddon>().unwrap().table_search;
+        let block_id = state.mounted_table_ids()[0];
+        let parsing = state.cell_markdowns(block_id, (1, 0))[0]
+            .read(cx)
+            .is_parsing();
+        (block_id, parsing)
+    });
+    assert!(
+        is_parsing_initially,
+        "freshly mounted table cell Markdown should still be parsing before run_until_parked"
+    );
+
+    // Activate while cell Markdown is still parsing and draw frame 1 without completing parse.
+    let (pending_while_parsing, tint_while_parsing) = cx.update_editor(|editor, window, cx| {
+        editor.set_scroll_position(gpui::point(0., 0.), window, cx);
+        editor.update_matches(&matches, Some(0), SearchToken::default(), window, cx);
+        editor.activate_match(0, &matches, SearchToken::default(), window, cx);
+        let state = &editor.addon::<LivePreviewAddon>().unwrap().table_search;
+        (
+            state.has_pending_reveal(),
+            state.cell_tint(block_id, (1, 0)),
+        )
+    });
+    assert!(pending_while_parsing);
+    assert_eq!(
+        tint_while_parsing,
+        table_search::CellSearchTint::None,
+        "hidden URL must not tint before current parse completes"
+    );
+
+    // Complete parsing and let post-parse layout run.
+    for _ in 0..4 {
+        cx.cx.update(|window, _| window.refresh());
+        cx.executor().run_until_parked();
+    }
+
+    let (pending_after, tint_after, revealed_bounds) = cx.update_editor(|editor, _, _| {
+        let state = &editor.addon::<LivePreviewAddon>().unwrap().table_search;
+        (
+            state.has_pending_reveal(),
+            state.cell_tint(block_id, (1, 0)),
+            state.last_revealed_target_bounds(),
+        )
+    });
+    assert!(
+        !pending_after,
+        "reveal must complete after cell Markdown finishes parsing"
+    );
+    assert_eq!(tint_after, table_search::CellSearchTint::ActiveMatch);
+    let revealed_bounds = revealed_bounds.expect("revealed fallback cell bounds");
+    assert!(
+        revealed_bounds.size.height > gpui::px(80.),
+        "delayed parse must use real wrapped post-parse cell height, not stale 33px pre-parse bounds; got {:?}",
+        revealed_bounds
+    );
+}
+
+#[gpui::test]
+async fn test_table_search_outliers_mixed_visible_hidden_and_user_fold_and_tall_wrapped_cell(
+    cx: &mut TestAppContext,
+) {
+    let mut cx = markdown_test_context(cx).await;
+    cx.cx
+        .simulate_resize(gpui::size(gpui::px(570.), gpui::px(430.)));
+
+    // 1. Cell containing both a visible match (`same`) and a hidden URL match (`same`)
+    // plus a user fold wrapping the table.
+    let mut doc = String::from("ˇintro\n\n");
+    for i in 0..20 {
+        doc.push_str(&format!("para {i}\n"));
+    }
+    doc.push_str(
+        "fold header\n\n| Col |\n| --- |\n| [same](https://same.example) |\n\nfold footer\n",
+    );
+    cx.set_state(&doc);
+    cx.executor().run_until_parked();
+
+    let table_id = first_mounted_table(&mut cx);
+    cx.update_editor(|editor, window, cx| {
+        let text = editor.text(cx);
+        let fold_start = text.find("fold header").unwrap();
+        let fold_end = text.find("fold footer").unwrap() + "fold footer".len();
+        editor.fold_ranges(
+            vec![MultiBufferOffset(fold_start)..MultiBufferOffset(fold_end)],
+            false,
+            window,
+            cx,
+        );
+    });
+    cx.executor().run_until_parked();
+
+    let matches = run_editor_search(
+        &mut cx,
+        project::search::SearchQuery::text(
+            "same",
+            false,
+            false,
+            false,
+            Default::default(),
+            Default::default(),
+            false,
+            None,
+        )
+        .unwrap(),
+    )
+    .await;
+    assert_eq!(matches.len(), 2, "visible link label + hidden URL");
+
+    // Activate match 0 (visible link label) while table is wrapped in a user fold:
+    // user fold must unfold, table block must stay mounted, and match 1 (hidden) gives passive tint.
+    cx.update_editor(|editor, window, cx| {
+        editor.set_scroll_position(gpui::point(0., 0.), window, cx);
+        editor.update_matches(&matches, Some(0), SearchToken::default(), window, cx);
+        editor.activate_match(0, &matches, SearchToken::default(), window, cx);
+    });
+    for _ in 0..4 {
+        cx.cx.update(|window, _| window.refresh());
+        cx.executor().run_until_parked();
+    }
+    assert_eq!(
+        first_mounted_table(&mut cx),
+        table_id,
+        "unfolding a user fold around a table must preserve the table block"
+    );
+    let (pending0, tint0) = cx.update_editor(|editor, _, _| {
+        let state = &editor.addon::<LivePreviewAddon>().unwrap().table_search;
+        (
+            state.has_pending_reveal(),
+            state.cell_tint(table_id, (1, 0)),
+        )
+    });
+    assert!(!pending0);
+    assert_eq!(
+        tint0,
+        table_search::CellSearchTint::Match,
+        "hidden second match in same cell should show passive tint while visible first match is active"
+    );
+
+    // Activate match 1 (hidden URL): tint upgrades to ActiveMatch and reveal completes.
+    cx.update_editor(|editor, window, cx| {
+        editor.update_matches(&matches, Some(1), SearchToken::default(), window, cx);
+        editor.activate_match(1, &matches, SearchToken::default(), window, cx);
+    });
+    for _ in 0..3 {
+        cx.cx.update(|window, _| window.refresh());
+        cx.executor().run_until_parked();
+    }
+    let (pending1, tint1) = cx.update_editor(|editor, _, _| {
+        let state = &editor.addon::<LivePreviewAddon>().unwrap().table_search;
+        (
+            state.has_pending_reveal(),
+            state.cell_tint(table_id, (1, 0)),
+        )
+    });
+    assert!(!pending1);
+    assert_eq!(tint1, table_search::CellSearchTint::ActiveMatch);
+
+    // 2. Wrapped match taller than the 430 px viewport must target the first line only.
+    let huge = "longword ".repeat(220);
+    let tall_doc = format!("ˇtop\n\n| Col |\n| --- |\n| {huge}|\n");
+    cx.set_state(&tall_doc);
+    cx.executor().run_until_parked();
+
+    let huge_matches = run_editor_search(
+        &mut cx,
+        project::search::SearchQuery::text(
+            huge.trim(),
+            false,
+            false,
+            false,
+            Default::default(),
+            Default::default(),
+            false,
+            None,
+        )
+        .unwrap(),
+    )
+    .await;
+    assert_eq!(huge_matches.len(), 1);
+    cx.update_editor(|editor, window, cx| {
+        editor.update_matches(&huge_matches, Some(0), SearchToken::default(), window, cx);
+        editor.activate_match(0, &huge_matches, SearchToken::default(), window, cx);
+    });
+    for _ in 0..3 {
+        cx.cx.update(|window, _| window.refresh());
+        cx.executor().run_until_parked();
+    }
+    let (huge_pending, huge_bounds) = cx.update_editor(|editor, _, _| {
+        let state = &editor.addon::<LivePreviewAddon>().unwrap().table_search;
+        (
+            state.has_pending_reveal(),
+            state.last_revealed_target_bounds(),
+        )
+    });
+    assert!(!huge_pending);
+    let huge_bounds = huge_bounds.expect("revealed bounds for tall wrapped match");
+    assert!(
+        huge_bounds.size.height < gpui::px(60.),
+        "wrapped match exceeding viewport height must target first line only, got {:?}",
+        huge_bounds
+    );
+}
+
+#[gpui::test]
+async fn test_table_search_async_widget_expansion_above_table_rearms_reveal(
+    cx: &mut TestAppContext,
+) {
+    let mut cx = markdown_test_context(cx).await;
+    cx.cx
+        .simulate_resize(gpui::size(gpui::px(570.), gpui::px(430.)));
+
+    let mut doc = String::from("top\n");
+    for i in 1..12 {
+        doc.push_str(&format!("line {i}\n"));
+    }
+    // Cursor starts inside a revealed fenced code/mermaid block above the table so it is
+    // currently raw source (4 lines); when Find activates the table below, leaving the
+    // fence triggers async rendering and block insertion above the table.
+    doc.push_str("\n```mermaid\nˇgraph TD\nA --> B\n```\n\n| Col |\n| --- |\n| target_cell |\n");
+    cx.set_state(&doc);
+    cx.executor().run_until_parked();
+
+    let table_id = first_mounted_table(&mut cx);
+    let matches = run_editor_search(
+        &mut cx,
+        project::search::SearchQuery::text(
+            "target_cell",
+            false,
+            false,
+            false,
+            Default::default(),
+            Default::default(),
+            false,
+            None,
+        )
+        .unwrap(),
+    )
+    .await;
+    assert_eq!(matches.len(), 1);
+
+    cx.update_editor(|editor, window, cx| {
+        editor.set_scroll_position(gpui::point(0., 0.), window, cx);
+        editor.update_matches(&matches, Some(0), SearchToken::default(), window, cx);
+        editor.activate_match(0, &matches, SearchToken::default(), window, cx);
+    });
+    for _ in 0..6 {
+        cx.cx.update(|window, _| window.refresh());
+        cx.executor().run_until_parked();
+    }
+
+    let (has_pending, scroll_y, table_row, visible_lines) = cx.update_editor(|editor, _, cx| {
+        (
+            editor
+                .addon::<LivePreviewAddon>()
+                .unwrap()
+                .table_search
+                .has_pending_reveal(),
+            editor.scroll_position(cx).y,
+            editor.row_for_block(table_id, cx).unwrap().0 as f64,
+            editor.visible_line_count().unwrap(),
+        )
+    });
+    assert!(
+        !has_pending,
+        "reveal after async widget expansion above table must settle"
+    );
+    assert!(
+        table_row >= scroll_y - 2.0 && table_row < scroll_y + visible_lines,
+        "table (row {table_row}) must remain visible inside viewport [{scroll_y}, {}) after widget above expands",
+        scroll_y + visible_lines
+    );
+
+    // 2. Passive switch to a prose match clears `recent_reveal`: expanding a widget
+    // above the old table must NOT scroll away from the active prose match.
+    cx.set_state("ˇneedle in prose\n\nspacer line\n\n| Col |\n| --- |\n| needle in table |\n");
+    cx.executor().run_until_parked();
+
+    let matches = run_editor_search(
+        &mut cx,
+        project::search::SearchQuery::text(
+            "needle",
+            false,
+            false,
+            false,
+            Default::default(),
+            Default::default(),
+            false,
+            None,
+        )
+        .unwrap(),
+    )
+    .await;
+    assert_eq!(matches.len(), 2);
+
+    // Insert a 1-row custom block between the prose match and the table, then activate the table match.
+    let widget_id = cx.update_editor(|editor, window, cx| {
+        let snapshot = editor.buffer().read(cx).snapshot(cx);
+        let spacer_offset = editor.text(cx).find("spacer line").unwrap();
+        let anchor = snapshot.anchor_after(MultiBufferOffset(spacer_offset));
+        let block_ids = editor.insert_blocks(
+            vec![BlockProperties {
+                placement: BlockPlacement::Below(anchor),
+                height: Some(1),
+                style: BlockStyle::Fixed,
+                render: Arc::new(|_| div().into_any_element()),
+                priority: 0,
+            }],
+            None,
+            cx,
+        );
+        editor.set_scroll_position(gpui::point(0., 0.), window, cx);
+        editor.update_matches(&matches, Some(1), SearchToken::default(), window, cx);
+        editor.activate_match(1, &matches, SearchToken::default(), window, cx);
+        block_ids[0]
+    });
+    for _ in 0..3 {
+        cx.cx.update(|window, _| window.refresh());
+        cx.executor().run_until_parked();
+    }
+
+    // Passively switch the active match index back to prose (index 0) without activate_match,
+    // then expand the widget from 1 row to 20 rows without editing the buffer.
+    cx.update_editor(|editor, window, cx| {
+        editor.set_scroll_position(gpui::point(0., 0.), window, cx);
+        editor.update_matches(&matches, Some(0), SearchToken::default(), window, cx);
+        let mut heights = HashMap::default();
+        heights.insert(widget_id, 20);
+        editor.resize_blocks(heights, None, cx);
+    });
+    for _ in 0..3 {
+        cx.cx.update(|window, _| window.refresh());
+        cx.executor().run_until_parked();
+    }
+
+    let (after_prose_pending, after_prose_scroll) = cx.update_editor(|editor, _, cx| {
+        (
+            editor
+                .addon::<LivePreviewAddon>()
+                .unwrap()
+                .table_search
+                .has_pending_reveal(),
+            editor.scroll_position(cx).y,
+        )
+    });
+    assert!(!after_prose_pending);
+    assert!(
+        after_prose_scroll.abs() < 0.01,
+        "expanding a block after passively switching active match to prose must not jump back to old table; got scroll_y={after_prose_scroll}"
+    );
+
+    // 3. Manual horizontal wheel scroll on an overflowing table discards `recent_reveal`:
+    // expanding a widget above the table must NOT undo the user's horizontal scroll.
+    let wide = "wide_unbreakable_column_value_for_overflow";
+    let wide_table = format!(
+        "ˇspacer line\n\n\
+         | Column_1 | Column_2 | Column_3 | Column_4 | Column_5 |\n\
+         | --- | --- | --- | --- | --- |\n\
+         | {wide}_1 | {wide}_2 | {wide}_3 | {wide}_4 | far_right_needle |\n"
+    );
+    cx.set_state(&wide_table);
+    cx.executor().run_until_parked();
+
+    let wide_table_id = first_mounted_table(&mut cx);
+    let matches = run_editor_search(
+        &mut cx,
+        project::search::SearchQuery::text(
+            "far_right_needle",
+            false,
+            false,
+            false,
+            Default::default(),
+            Default::default(),
+            false,
+            None,
+        )
+        .unwrap(),
+    )
+    .await;
+    assert_eq!(matches.len(), 1);
+
+    let widget_rows = Arc::new(std::sync::atomic::AtomicU32::new(1));
+    let wide_widget_id = cx.update_editor(|editor, window, cx| {
+        let snapshot = editor.buffer().read(cx).snapshot(cx);
+        let spacer_offset = editor.text(cx).find("spacer line").unwrap();
+        let anchor = snapshot.anchor_after(MultiBufferOffset(spacer_offset));
+        let widget_rows_render = widget_rows.clone();
+        let block_ids = editor.insert_blocks(
+            vec![BlockProperties {
+                placement: BlockPlacement::Below(anchor),
+                height: Some(1),
+                style: BlockStyle::Fixed,
+                render: Arc::new(move |block_cx| {
+                    let rows = widget_rows_render.load(std::sync::atomic::Ordering::SeqCst);
+                    div()
+                        .h(block_cx.window.line_height() * rows as f32)
+                        .into_any_element()
+                }),
+                priority: 0,
+            }],
+            None,
+            cx,
+        );
+        editor.set_scroll_position(gpui::point(0., 0.), window, cx);
+        editor.update_matches(&matches, Some(0), SearchToken::default(), window, cx);
+        editor.activate_match(0, &matches, SearchToken::default(), window, cx);
+        block_ids[0]
+    });
+    for _ in 0..4 {
+        cx.cx.update(|window, _| window.refresh());
+        cx.executor().run_until_parked();
+    }
+
+    let (row_before_resize, scroll_x_after_find) = cx.update_editor(|editor, _, cx| {
+        let row = editor.row_for_block(wide_table_id, cx).unwrap().0;
+        let x = editor
+            .addon::<LivePreviewAddon>()
+            .unwrap()
+            .table_search
+            .scroll_handle(wide_table_id)
+            .unwrap()
+            .offset()
+            .x;
+        (row, x)
+    });
+    assert!(
+        scroll_x_after_find < gpui::px(-50.),
+        "Find must scroll right to reveal far_right_needle; got offset_x={scroll_x_after_find:?}"
+    );
+
+    // Manually wheel back to the first column while leaving Find active and scroll_y unchanged.
+    let container = cx
+        .cx
+        .debug_bounds("mdlp-table-scroll")
+        .expect("wide table scroll container rendered");
+    cx.cx.simulate_mouse_move(
+        container.center(),
+        gpui::MouseButton::Left,
+        gpui::Modifiers::none(),
+    );
+    cx.executor().run_until_parked();
+    cx.cx.simulate_event(gpui::ScrollEvent {
+        position: container.center(),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(2000.), gpui::px(0.))),
+        modifiers: gpui::Modifiers::none(),
+        touch_phase: gpui::TouchPhase::Moved,
+        source: gpui::ScrollSource::Pointer,
+    });
+    cx.executor().run_until_parked();
+    cx.update_editor(|_, _, cx| cx.notify());
+    cx.executor().run_until_parked();
+
+    let scroll_x_after_wheel = cx.update_editor(|editor, _, _| {
+        editor
+            .addon::<LivePreviewAddon>()
+            .unwrap()
+            .table_search
+            .scroll_handle(wide_table_id)
+            .unwrap()
+            .offset()
+            .x
+    });
+    assert!(
+        scroll_x_after_wheel.abs() < gpui::px(0.5),
+        "manual wheel event must scroll table back to column 1; got offset_x={scroll_x_after_wheel:?}"
+    );
+
+    // Expand widget from 1 row to 2 rows without editing the buffer or activating another match.
+    widget_rows.store(2, std::sync::atomic::Ordering::SeqCst);
+    cx.update_editor(|editor, _, cx| {
+        let mut heights = HashMap::default();
+        heights.insert(wide_widget_id, 2);
+        editor.resize_blocks(heights, None, cx);
+    });
+    for _ in 0..4 {
+        cx.cx.update(|window, _| window.refresh());
+        cx.executor().run_until_parked();
+    }
+
+    let (row_after_resize, pending_after_resize, scroll_x_after_resize) =
+        cx.update_editor(|editor, _, cx| {
+            let addon = editor.addon::<LivePreviewAddon>().unwrap();
+            (
+                editor.row_for_block(wide_table_id, cx).unwrap().0,
+                addon.table_search.has_pending_reveal(),
+                addon
+                    .table_search
+                    .scroll_handle(wide_table_id)
+                    .unwrap()
+                    .offset()
+                    .x,
+            )
+        });
+    assert!(
+        row_after_resize > row_before_resize,
+        "widget resize must shift table downward ({row_before_resize} -> {row_after_resize})"
+    );
+    assert!(!pending_after_resize);
+    assert!(
+        scroll_x_after_resize.abs() < gpui::px(0.5),
+        "widget resize must not undo manual horizontal scroll; expected ~0px, got {scroll_x_after_resize:?}"
+    );
+
+    // Explicit re-activation must still scroll right to reveal the match again.
+    cx.update_editor(|editor, window, cx| {
+        editor.activate_match(0, &matches, SearchToken::default(), window, cx);
+    });
+    for _ in 0..4 {
+        cx.cx.update(|window, _| window.refresh());
+        cx.executor().run_until_parked();
+    }
+    let scroll_x_after_reactivate = cx.update_editor(|editor, _, _| {
+        editor
+            .addon::<LivePreviewAddon>()
+            .unwrap()
+            .table_search
+            .scroll_handle(wide_table_id)
+            .unwrap()
+            .offset()
+            .x
+    });
+    assert!(
+        scroll_x_after_reactivate < gpui::px(-50.),
+        "explicit navigation must scroll back to far_right_needle; got offset_x={scroll_x_after_reactivate:?}"
+    );
+}
+
+#[gpui::test]
+async fn test_table_search_indexed_unhighlighted_ranges_for_multiline_match(
+    cx: &mut TestAppContext,
+) {
+    let mut cx = markdown_test_context(cx).await;
+    let mut doc = String::from("ˇtop\n\n| Col |\n| --- |\n");
+    for i in 0..20 {
+        doc.push_str(&format!("| row_{i} |\n"));
+    }
+    cx.set_state(&doc);
+    cx.executor().run_until_parked();
+
+    let table_id = first_mounted_table(&mut cx);
+    let matches = run_editor_search(
+        &mut cx,
+        project::search::SearchQuery::regex(
+            r"row_2[\s\S]*row_17",
+            false,
+            false,
+            false,
+            false,
+            Default::default(),
+            Default::default(),
+            false,
+            None,
+        )
+        .unwrap(),
+    )
+    .await;
+    assert_eq!(matches.len(), 1);
+
+    // 1. With Find open (painted highlights), `pending_unhighlighted_ranges` skips
+    // lookup immediately and returns None for every row.
+    cx.update_editor(|editor, window, cx| {
+        editor.update_matches(&matches, Some(0), SearchToken::default(), window, cx);
+        editor.activate_match(0, &matches, SearchToken::default(), window, cx);
+        let state = &editor.addon::<LivePreviewAddon>().unwrap().table_search;
+        assert!(state.has_pending_reveal());
+        for body_row in 0..20 {
+            assert!(
+                state
+                    .pending_unhighlighted_ranges(table_id, (body_row + 1, 0), 0)
+                    .is_none(),
+                "painted-highlight reveal must not index unhighlighted ranges for body row {body_row}"
+            );
+        }
+    });
+    cx.executor().run_until_parked();
+
+    // 2. With Find dismissed (clear_matches + find_matches + activate_match without
+    // update_matches), unhighlighted ranges are indexed per matched piece only.
+    cx.update_editor(|editor, window, cx| {
+        editor.clear_matches(window, cx);
+    });
+    cx.executor().run_until_parked();
+
+    let dismissed_matches = run_editor_search(
+        &mut cx,
+        project::search::SearchQuery::regex(
+            r"row_2[\s\S]*row_17",
+            false,
+            false,
+            false,
+            false,
+            Default::default(),
+            Default::default(),
+            false,
+            None,
+        )
+        .unwrap(),
+    )
+    .await;
+    assert_eq!(dismissed_matches.len(), 1);
+
+    cx.update_editor(|editor, window, cx| {
+        editor.activate_match(0, &dismissed_matches, SearchToken::default(), window, cx);
+        let state = &editor.addon::<LivePreviewAddon>().unwrap().table_search;
+        assert!(state.has_pending_reveal());
+        for body_row in 0..20 {
+            let ranges = state.pending_unhighlighted_ranges(table_id, (body_row + 1, 0), 0);
+            if (2..=17).contains(&body_row) {
+                assert!(
+                    ranges.is_some_and(|r| !r.is_empty()),
+                    "dismissed multiline match must index body row {body_row}"
+                );
+            } else {
+                assert!(
+                    ranges.is_none(),
+                    "unmatched body row {body_row} must not be indexed in unhighlighted ranges"
+                );
+            }
+        }
+    });
+    for _ in 0..3 {
+        cx.cx.update(|window, _| window.refresh());
+        cx.executor().run_until_parked();
+    }
+    let settled = cx.update_editor(|editor, _, _| {
+        !editor
+            .addon::<LivePreviewAddon>()
+            .unwrap()
+            .table_search
+            .has_pending_reveal()
+    });
+    assert!(settled, "dismissed multiline reveal must settle");
+}
+
+#[gpui::test]
+async fn test_table_search_multiline_regex_ending_in_distant_prose_reveals_table(
+    cx: &mut TestAppContext,
+) {
+    let mut cx = markdown_test_context(cx).await;
+    cx.cx
+        .simulate_resize(gpui::size(gpui::px(570.), gpui::px(430.)));
+
+    let mut doc = String::from("ˇtop\n\n");
+    for i in 0..70 {
+        doc.push_str(&format!("lead {i}\n\n"));
+    }
+    doc.push_str("| A |\n| --- |\n| first |\n\n");
+    for i in 0..70 {
+        doc.push_str(&format!("tail {i}\n\n"));
+    }
+    doc.push_str("last\n");
+    cx.set_state(&doc);
+    cx.executor().run_until_parked();
+
+    let table_id = first_mounted_table(&mut cx);
+    let matches = run_editor_search(
+        &mut cx,
+        project::search::SearchQuery::regex(
+            r"first[^\n]*\n(?:[^\n]*\n)*[^\n]*last",
+            false,
+            false,
+            false,
+            false,
+            Default::default(),
+            Default::default(),
+            false,
+            None,
+        )
+        .unwrap(),
+    )
+    .await;
+    assert_eq!(matches.len(), 1);
+
+    cx.update_editor(|editor, window, cx| {
+        editor.set_scroll_position(gpui::point(0., 0.), window, cx);
+        editor.update_matches(&matches, Some(0), SearchToken::default(), window, cx);
+        editor.activate_match(0, &matches, SearchToken::default(), window, cx);
+    });
+    for _ in 0..4 {
+        cx.cx.update(|window, _| window.refresh());
+        cx.executor().run_until_parked();
+    }
+
+    let (has_pending, revealed_id, scroll_y, table_row) = cx.update_editor(|editor, _, cx| {
+        let state = &editor.addon::<LivePreviewAddon>().unwrap().table_search;
+        (
+            state.has_pending_reveal(),
+            state.last_revealed_block_id(),
+            editor.scroll_position(cx).y,
+            editor.row_for_block(table_id, cx).expect("table row").0 as f64,
+        )
+    });
+    assert!(
+        !has_pending,
+        "match starting in table and ending in distant prose must not remain pending"
+    );
+    assert_eq!(revealed_id, Some(table_id));
+    assert!(
+        (scroll_y - table_row).abs() < 25.0,
+        "viewport must land at the table (row {table_row}), not distant prose; got scroll_y={scroll_y}"
+    );
+}
+
+#[gpui::test]
+async fn test_table_search_tall_headings_do_not_leave_table_offscreen(cx: &mut TestAppContext) {
+    let mut cx = markdown_test_context(cx).await;
+    cx.cx
+        .simulate_resize(gpui::size(gpui::px(570.), gpui::px(430.)));
+
+    let mut doc = String::from("ˇintro\n\n");
+    for i in 1..=12 {
+        doc.push_str(&format!("# Heading {i}\n"));
+    }
+    doc.push_str("\n| Col |\n| --- |\n| needle |\n");
+    cx.set_state(&doc);
+    cx.executor().run_until_parked();
+
+    let matches = run_editor_search(
+        &mut cx,
+        project::search::SearchQuery::text(
+            "needle",
+            false,
+            false,
+            false,
+            Default::default(),
+            Default::default(),
+            false,
+            None,
+        )
+        .unwrap(),
+    )
+    .await;
+    assert_eq!(matches.len(), 1);
+
+    cx.update_editor(|editor, window, cx| {
+        editor.set_scroll_position(gpui::point(0., 0.), window, cx);
+        editor.update_matches(&matches, Some(0), SearchToken::default(), window, cx);
+        editor.activate_match(0, &matches, SearchToken::default(), window, cx);
+    });
+    for _ in 0..3 {
+        cx.cx.update(|window, _| window.refresh());
+        cx.executor().run_until_parked();
+    }
+
+    let (has_pending, scroll_y) = cx.update_editor(|editor, _, cx| {
+        (
+            editor
+                .addon::<LivePreviewAddon>()
+                .unwrap()
+                .table_search
+                .has_pending_reveal(),
+            editor.scroll_position(cx).y,
+        )
+    });
+    assert!(
+        !has_pending,
+        "table pushed offscreen by tall headings must still resolve and consume the reveal"
+    );
+    assert!(
+        scroll_y > 0.0,
+        "editor must scroll down past tall headings to reveal the table, got {scroll_y}"
+    );
 }

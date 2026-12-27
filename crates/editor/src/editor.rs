@@ -815,6 +815,130 @@ impl Editor {
 }
 // SUZURI: end
 
+// ONEIDE: begin
+/// Query metadata delivered to addons when buffer search starts.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BufferSearchQuery<'a> {
+    pub text: &'a str,
+    pub is_regex: bool,
+    pub case_sensitive: bool,
+    pub whole_word: bool,
+    pub search_within_ranges: &'a [Range<Anchor>],
+}
+
+/// Lifecycle events from `SearchableItem` delivered to editor addons.
+pub enum BufferSearchEvent<'a> {
+    SearchStarted {
+        query: BufferSearchQuery<'a>,
+    },
+    MatchesUpdated {
+        matches: &'a [Range<Anchor>],
+        active_match_index: Option<usize>,
+    },
+    MatchActivated {
+        matches: &'a [Range<Anchor>],
+        active_match_index: usize,
+    },
+    MatchesCleared,
+}
+
+impl Editor {
+    pub(crate) fn notify_addons_of_buffer_search(
+        &mut self,
+        event: BufferSearchEvent<'_>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mut addons = std::mem::take(&mut self.addons);
+        for addon in addons.values_mut() {
+            addon.on_buffer_search_event(&event, self, window, cx);
+        }
+        let added = std::mem::take(&mut self.addons);
+        addons.extend(added);
+        self.addons = addons;
+    }
+
+    /// Ensures a custom block is intersecting the editor's rendered viewport
+    /// using current visual-row geometry, scrolling the minimal amount needed
+    /// to bring the block into the rendered range if it is currently offscreen
+    /// or within sub-pixel snapping distance of a viewport edge.
+    /// Returns `true` if the viewport was scrolled.
+    pub fn ensure_block_visible_for_layout(
+        &mut self,
+        block_id: CustomBlockId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(block_row) = self.row_for_block(block_id, cx) else {
+            return false;
+        };
+        let visible_lines = self.visible_line_count().unwrap_or(0.0);
+        let current_pos = self.scroll_position(cx);
+        let scroll_top = current_pos.y;
+        let display_snapshot = self.display_snapshot(cx);
+        let block_start = block_row.0 as f64;
+        let block_height = display_snapshot
+            .block_for_id(BlockId::Custom(block_id))
+            .map_or(1.0, |block| (block.height().max(1)) as f64);
+        let block_end = block_start + block_height;
+
+        if visible_lines <= 0.0 {
+            self.set_scroll_top_row(block_row, window, cx);
+            return true;
+        }
+
+        let line_height = self.style(cx).text.line_height_in_pixels(window.rem_size());
+        let raw_scroll_vy = display_snapshot.visual_y_for_row(scroll_top);
+        let snapped_scroll_vy = if line_height > px(0.) {
+            window.pixel_snap_f64(raw_scroll_vy * f64::from(line_height)) / f64::from(line_height)
+        } else {
+            raw_scroll_vy
+        };
+        let margin_rows = if line_height > px(0.) {
+            (2.0 / f64::from(line_height)).max(0.1)
+        } else {
+            0.1
+        }
+        .min(visible_lines * 0.25);
+
+        let block_start_vy = display_snapshot.visual_y_for_row(block_start);
+        let block_end_vy = display_snapshot.visual_y_for_row(block_end);
+
+        let snapped_start_row = display_snapshot.row_for_visual_y(snapped_scroll_vy).floor() as u32;
+        let snapped_end_row = display_snapshot
+            .row_for_visual_y(snapped_scroll_vy + visible_lines)
+            .ceil() as u32;
+        let block_start_u32 = block_row.0;
+        let block_end_u32 = block_row.0.saturating_add(block_height as u32);
+
+        let strictly_in_viewport = block_end_u32 > snapped_start_row
+            && block_start_u32 < snapped_end_row
+            && block_end_vy > snapped_scroll_vy + margin_rows
+            && block_start_vy < snapped_scroll_vy + visible_lines - margin_rows;
+        if strictly_in_viewport {
+            return false;
+        }
+
+        let target_row = if block_start_vy >= snapped_scroll_vy + visible_lines - margin_rows {
+            // Below the viewport: scroll just enough so the top of the block
+            // enters the painted bottom of the viewport with snapping margin.
+            let target_visual_y = (display_snapshot.visual_y_for_row(block_start + 1.0)
+                - visible_lines
+                + margin_rows)
+                .max(0.0);
+            display_snapshot.row_for_visual_y(target_visual_y)
+        } else {
+            // Above the viewport: bring the block's last row strictly below the
+            // snapped top edge so it receives layout with minimal movement.
+            let target_visual_y = (block_end_vy - 1.0 - margin_rows).max(block_start_vy);
+            display_snapshot.row_for_visual_y(target_visual_y)
+        };
+        self.set_scroll_position(gpui::point(current_pos.x, target_row), window, cx);
+        true
+    }
+}
+// ONEIDE: end
+
 /// Addons allow storing per-editor state in other crates (e.g. Vim)
 pub trait Addon: 'static {
     // SUZURI: See `RowMotion` above.
@@ -826,6 +950,30 @@ pub trait Addon: 'static {
     ) -> Vec<CustomBlockId> {
         Vec::new()
     }
+
+    // ONEIDE: Deliver buffer search lifecycle events to addons.
+    fn on_buffer_search_event(
+        &mut self,
+        _: &BufferSearchEvent<'_>,
+        _: &mut Editor,
+        _: &mut Window,
+        _: &mut Context<Editor>,
+    ) {
+    }
+
+    // ONEIDE: Replacement blocks that should remain mounted when search activation
+    // unfolds ordinary folds intersecting `range`.
+    fn blocks_to_preserve_on_search_activation(
+        &self,
+        _: &Range<Anchor>,
+        _: &Editor,
+        _: &App,
+    ) -> Vec<CustomBlockId> {
+        Vec::new()
+    }
+
+    // ONEIDE: Called after custom blocks resize (e.g. async Flex block layout).
+    fn on_blocks_resized(&mut self, _: &mut Editor, _: &mut Context<Editor>) {}
 
     fn extend_key_context(&self, _: &mut KeyContext, _: &App) {}
 
@@ -9036,6 +9184,14 @@ impl Editor {
     ) {
         self.display_map
             .update(cx, |display_map, cx| display_map.resize_blocks(heights, cx));
+        // ONEIDE: Notify addons after custom block heights change.
+        let mut addons = std::mem::take(&mut self.addons);
+        for addon in addons.values_mut() {
+            addon.on_blocks_resized(self, cx);
+        }
+        let added = std::mem::take(&mut self.addons);
+        addons.extend(added);
+        self.addons = addons;
         if let Some(autoscroll) = autoscroll {
             self.request_autoscroll(autoscroll, cx);
         }

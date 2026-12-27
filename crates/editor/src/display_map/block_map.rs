@@ -2056,17 +2056,22 @@ impl BlockMapWriter<'_> {
         }
     }
 
+    // ONEIDE: Preserve addon-owned replacement blocks while removing other
+    // intersecting replacement blocks on unfold.
     #[ztracing::instrument(skip_all)]
-    pub fn remove_intersecting_replace_blocks(
+    pub fn remove_intersecting_replace_blocks_except(
         &mut self,
         ranges: impl IntoIterator<Item = Range<MultiBufferOffset>>,
         inclusive: bool,
+        preserved_blocks: &HashSet<CustomBlockId>,
     ) {
         let wrap_snapshot = self.block_map.wrap_snapshot.borrow();
         let mut blocks_to_remove = HashSet::default();
         for range in ranges {
             for block in self.blocks_intersecting_buffer_range(range, inclusive) {
-                if matches!(block.placement, BlockPlacement::Replace(_)) {
+                if matches!(block.placement, BlockPlacement::Replace(_))
+                    && !preserved_blocks.contains(&block.id)
+                {
                     blocks_to_remove.insert(block.id);
                 }
             }
@@ -5292,7 +5297,7 @@ mod tests {
         assert_eq!(blocks_snapshot.text(), "abc\n\ndef\nghi\njkl\nmno");
 
         let mut writer = block_map.write(wraps_snapshot.clone(), Default::default(), None);
-        writer.remove_intersecting_replace_blocks(
+        writer.remove_intersecting_replace_blocks_except(
             [buffer_snapshot
                 .anchor_after(Point::new(1, 0))
                 .to_offset(&buffer_snapshot)
@@ -5300,6 +5305,7 @@ mod tests {
                     .anchor_after(Point::new(1, 0))
                     .to_offset(&buffer_snapshot)],
             false,
+            &HashSet::default(),
         );
         let blocks_snapshot = block_map.read(wraps_snapshot, Default::default(), None);
         assert_eq!(blocks_snapshot.text(), "abc\n\ndef\nghi\njkl\nmno");

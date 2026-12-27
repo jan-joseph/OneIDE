@@ -686,6 +686,27 @@ impl Editor {
         self.inlay_hint_visibility_changed(cx);
     }
 
+    // ONEIDE: Unfold ordinary folds while keeping addon-specified replacement blocks mounted.
+    pub(crate) fn unfold_ranges_preserving_blocks<T: ToOffset + Clone>(
+        &mut self,
+        ranges: &[Range<T>],
+        inclusive: bool,
+        auto_scroll: bool,
+        preserved_blocks: &HashSet<CustomBlockId>,
+        cx: &mut Context<Self>,
+    ) {
+        self.remove_folds_with(ranges, auto_scroll, cx, |map, cx| {
+            map.unfold_intersecting_preserving_blocks(
+                ranges.iter().cloned(),
+                inclusive,
+                preserved_blocks,
+                cx,
+            );
+        });
+        self.folds_did_change(cx);
+        self.inlay_hint_visibility_changed(cx);
+    }
+
     pub fn fold_buffer(&mut self, buffer_id: BufferId, cx: &mut Context<Self>) {
         self.fold_buffers([buffer_id], cx);
     }

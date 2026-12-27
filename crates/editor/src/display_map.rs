@@ -875,6 +875,18 @@ impl DisplayMap {
         inclusive: bool,
         cx: &mut Context<Self>,
     ) -> WrapSnapshot {
+        self.unfold_intersecting_preserving_blocks(ranges, inclusive, &HashSet::default(), cx)
+    }
+
+    // ONEIDE: Unfold ordinary folds while preserving addon-owned replacement blocks.
+    #[instrument(skip_all)]
+    pub fn unfold_intersecting_preserving_blocks<T: ToOffset>(
+        &mut self,
+        ranges: impl IntoIterator<Item = Range<T>>,
+        inclusive: bool,
+        preserved_blocks: &HashSet<CustomBlockId>,
+        cx: &mut Context<Self>,
+    ) -> WrapSnapshot {
         let snapshot = self.buffer.read(cx).snapshot(cx);
         let offset_ranges = ranges
             .into_iter()
@@ -900,7 +912,7 @@ impl DisplayMap {
 
         self.block_map
             .write(self_new_wrap_snapshot.clone(), self_new_wrap_edits, None)
-            .remove_intersecting_replace_blocks(offset_ranges, inclusive);
+            .remove_intersecting_replace_blocks_except(offset_ranges, inclusive, preserved_blocks);
 
         self_new_wrap_snapshot
     }

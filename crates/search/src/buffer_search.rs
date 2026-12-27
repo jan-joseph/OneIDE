@@ -4915,6 +4915,185 @@ mod tests {
         );
     }
 
+    #[gpui::test]
+    async fn test_buffer_search_bar_delivers_addon_lifecycle_events(cx: &mut TestAppContext) {
+        init_globals(cx);
+
+        #[derive(Clone, Debug, PartialEq, Eq)]
+        enum RecordedEvent {
+            Started {
+                text: String,
+                case_sensitive: bool,
+                regex: bool,
+                whole_word: bool,
+                scoped: bool,
+            },
+            Updated {
+                count: usize,
+                active: Option<usize>,
+            },
+            Activated {
+                count: usize,
+                active: usize,
+            },
+            Cleared,
+        }
+
+        struct RecordingAddon {
+            events: Arc<std::sync::Mutex<Vec<RecordedEvent>>>,
+        }
+
+        impl editor::Addon for RecordingAddon {
+            fn on_buffer_search_event(
+                &mut self,
+                event: &editor::BufferSearchEvent<'_>,
+                _: &mut Editor,
+                _: &mut Window,
+                _: &mut Context<Editor>,
+            ) {
+                let recorded = match event {
+                    editor::BufferSearchEvent::SearchStarted { query } => RecordedEvent::Started {
+                        text: query.text.to_string(),
+                        case_sensitive: query.case_sensitive,
+                        regex: query.is_regex,
+                        whole_word: query.whole_word,
+                        scoped: !query.search_within_ranges.is_empty(),
+                    },
+                    editor::BufferSearchEvent::MatchesUpdated {
+                        matches,
+                        active_match_index,
+                    } => RecordedEvent::Updated {
+                        count: matches.len(),
+                        active: *active_match_index,
+                    },
+                    editor::BufferSearchEvent::MatchActivated {
+                        matches,
+                        active_match_index,
+                    } => RecordedEvent::Activated {
+                        count: matches.len(),
+                        active: *active_match_index,
+                    },
+                    editor::BufferSearchEvent::MatchesCleared => RecordedEvent::Cleared,
+                };
+                self.events.lock().unwrap().push(recorded);
+            }
+
+            fn to_any(&self) -> &dyn std::any::Any {
+                self
+            }
+        }
+
+        let events = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let buffer = cx.new(|cx| Buffer::local("alpha beta\nalpha gamma\nALPHA\n", cx));
+        let mut editor_entity = None;
+        let window = cx.add_window(|window, cx| {
+            let editor = cx.new(|cx| {
+                let mut editor = Editor::for_buffer(buffer.clone(), None, window, cx);
+                editor.register_addon(RecordingAddon {
+                    events: events.clone(),
+                });
+                editor
+            });
+            editor_entity = Some(editor.clone());
+            let mut search_bar = BufferSearchBar::new(None, window, cx);
+            search_bar.set_active_pane_item(Some(&editor), window, cx);
+            search_bar.show(window, cx);
+            search_bar
+        });
+        let search_bar = window.root(cx).unwrap();
+        let cx = VisualTestContext::from_window(*window, cx).into_mut();
+
+        // Start a search and check that SearchStarted fires synchronously before awaiting results.
+        let search_rx = search_bar.update_in(cx, |search_bar, window, cx| {
+            search_bar.search("alpha", None, false, window, cx)
+        });
+        assert!(
+            matches!(
+                events.lock().unwrap().last(),
+                Some(RecordedEvent::Started {
+                    text,
+                    case_sensitive: false,
+                    ..
+                }) if text == "alpha"
+            ),
+            "SearchStarted must fire synchronously before background search completes: {:?}",
+            *events.lock().unwrap()
+        );
+        search_rx.await.unwrap();
+        cx.run_until_parked();
+
+        assert!(
+            events
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|e| matches!(e, RecordedEvent::Updated { count: 3, .. })),
+            "expected MatchesUpdated with 3 matches, got {:?}",
+            *events.lock().unwrap()
+        );
+
+        // Navigate to next match: must deliver Updated + Activated and keep search focus.
+        let query_focus = search_bar.read_with(cx, |bar, cx| bar.query_editor.focus_handle(cx));
+        cx.update(|window, cx| window.focus(&query_focus, cx));
+        events.lock().unwrap().clear();
+        search_bar.update_in(cx, |search_bar, window, cx| {
+            search_bar.select_next_match(&SelectNextMatch, window, cx);
+        });
+        cx.run_until_parked();
+        assert!(
+            events.lock().unwrap().iter().any(|e| matches!(
+                e,
+                RecordedEvent::Activated {
+                    count: 3,
+                    active: 1
+                }
+            )),
+            "expected MatchActivated for index 1, got {:?}",
+            *events.lock().unwrap()
+        );
+        cx.update(|window, cx| {
+            assert!(
+                query_focus.contains_focused(window, cx),
+                "search bar must retain focus after match navigation"
+            );
+        });
+
+        // Toggle case sensitivity: must signal SearchStarted immediately with new options.
+        events.lock().unwrap().clear();
+        search_bar.update_in(cx, |search_bar, window, cx| {
+            search_bar.toggle_search_option(SearchOptions::CASE_SENSITIVE, window, cx);
+        });
+        assert!(
+            events.lock().unwrap().iter().any(|e| matches!(
+                e,
+                RecordedEvent::Started {
+                    text,
+                    case_sensitive: true,
+                    ..
+                } if text == "alpha"
+            )),
+            "option change must signal SearchStarted synchronously: {:?}",
+            *events.lock().unwrap()
+        );
+        cx.run_until_parked();
+
+        // Dismiss search bar: must deliver MatchesCleared.
+        events.lock().unwrap().clear();
+        search_bar.update_in(cx, |search_bar, window, cx| {
+            search_bar.dismiss(&Dismiss, window, cx);
+        });
+        cx.run_until_parked();
+        assert!(
+            events
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|e| matches!(e, RecordedEvent::Cleared)),
+            "dismissing search bar must deliver MatchesCleared: {:?}",
+            *events.lock().unwrap()
+        );
+    }
+
     fn update_search_settings(search_settings: SearchSettings, cx: &mut TestAppContext) {
         cx.update(|cx| {
             SettingsStore::update_global(cx, |store, cx| {

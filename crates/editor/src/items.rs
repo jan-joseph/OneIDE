@@ -1792,13 +1792,15 @@ impl SearchableItem for Editor {
         )
     }
 
-    fn clear_matches(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+    fn clear_matches(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self
             .clear_background_highlights(HighlightKey::BufferSearchHighlights, cx)
             .is_some()
         {
             cx.emit(SearchEvent::MatchesInvalidated);
         }
+        // ONEIDE: Notify addons of cleared search matches even if highlights were already empty.
+        self.notify_addons_of_buffer_search(crate::BufferSearchEvent::MatchesCleared, window, cx);
     }
 
     fn update_matches(
@@ -1806,7 +1808,7 @@ impl SearchableItem for Editor {
         matches: &[Range<Anchor>],
         active_match_index: Option<usize>,
         _token: SearchToken,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let existing_range = self
@@ -1829,6 +1831,15 @@ impl SearchableItem for Editor {
         if updated {
             cx.emit(SearchEvent::MatchesInvalidated);
         }
+        // ONEIDE: Deliver updated match state to addons for passive highlight refreshes.
+        self.notify_addons_of_buffer_search(
+            crate::BufferSearchEvent::MatchesUpdated {
+                matches,
+                active_match_index,
+            },
+            window,
+            cx,
+        );
     }
 
     fn has_filtered_search_ranges(&mut self) -> bool {
@@ -1944,21 +1955,51 @@ impl SearchableItem for Editor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.unfold_ranges(&[matches[index].clone()], false, true, cx);
-        let range = self.range_for_match(&matches[index]);
-        let autoscroll = if EditorSettings::get_global(cx).search.center_on_match {
-            Autoscroll::center()
+        // ONEIDE: Preserve addon-owned replacement blocks (e.g. rendered tables)
+        // while unfolding ordinary folds intersecting the activated match. When
+        // any replacement block is preserved, skip native autoscroll and let the
+        // addon bring its target block into layout from post-unfold geometry.
+        let preserved_blocks: HashSet<crate::display_map::CustomBlockId> = self
+            .addons
+            .values()
+            .flat_map(|addon| {
+                addon.blocks_to_preserve_on_search_activation(&matches[index], self, cx)
+            })
+            .collect();
+        if preserved_blocks.is_empty() {
+            self.unfold_ranges(&[matches[index].clone()], false, true, cx);
         } else {
-            Autoscroll::fit()
+            self.unfold_ranges_preserving_blocks(
+                &[matches[index].clone()],
+                false,
+                false,
+                &preserved_blocks,
+                cx,
+            );
+        }
+        let range = self.range_for_match(&matches[index]);
+        let selection_effects = if preserved_blocks.is_empty() {
+            let autoscroll = if EditorSettings::get_global(cx).search.center_on_match {
+                Autoscroll::center()
+            } else {
+                Autoscroll::fit()
+            };
+            SelectionEffects::scroll(autoscroll).from_search(true)
+        } else {
+            SelectionEffects::no_scroll().from_search(true)
         };
-        self.change_selections(
-            SelectionEffects::scroll(autoscroll).from_search(true),
+        self.change_selections(selection_effects, window, cx, |s| {
+            s.select_ranges([range]);
+        });
+        // ONEIDE: Notify addons after selection and autoscroll are queued.
+        self.notify_addons_of_buffer_search(
+            crate::BufferSearchEvent::MatchActivated {
+                matches,
+                active_match_index: index,
+            },
             window,
             cx,
-            |s| {
-                s.select_ranges([range]);
-            },
-        )
+        );
     }
 
     fn select_matches(
@@ -2092,7 +2133,7 @@ impl SearchableItem for Editor {
     fn find_matches(
         &mut self,
         query: Arc<project::search::SearchQuery>,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Task<Vec<Range<Anchor>>> {
         let buffer = self.buffer().read(cx).snapshot(cx);
@@ -2102,6 +2143,20 @@ impl SearchableItem for Editor {
             .map_or(vec![], |(_color, ranges)| {
                 ranges.iter().cloned().collect::<Vec<_>>()
             });
+        // ONEIDE: Signal query/scope changes before spawning background search work.
+        self.notify_addons_of_buffer_search(
+            crate::BufferSearchEvent::SearchStarted {
+                query: crate::BufferSearchQuery {
+                    text: query.as_str(),
+                    is_regex: query.is_regex(),
+                    case_sensitive: query.case_sensitive(),
+                    whole_word: query.whole_word(),
+                    search_within_ranges: &search_within_ranges,
+                },
+            },
+            window,
+            cx,
+        );
 
         let executor = cx.background_executor().clone();
         cx.background_spawn(async move {

@@ -57,6 +57,8 @@ actions!(
 /// without disturbing user folds or other fold consumers.
 struct LivePreviewFoldTag;
 
+mod table_search;
+
 const MARKDOWN: &str = "Markdown";
 const MARKDOWN_INLINE: &str = "Markdown-Inline";
 
@@ -325,6 +327,11 @@ fn register_editor(editor: &mut Editor, window: Option<&mut Window>, cx: &mut Co
     let mut subscriptions = Vec::new();
     subscriptions.push(
         cx.subscribe_self(|editor, event: &EditorEvent, cx| match event {
+            EditorEvent::BufferEdited => {
+                if let Some(addon) = editor.addon_mut::<LivePreviewAddon>() {
+                    addon.table_search.on_buffer_edited();
+                }
+            }
             EditorEvent::Reparsed(_) => recompute(editor, cx),
             EditorEvent::SelectionsChanged { .. } => {
                 if let Some(addon) = editor.addon_mut::<LivePreviewAddon>() {
@@ -735,6 +742,8 @@ fn register_editor(editor: &mut Editor, window: Option<&mut Window>, cx: &mut Co
         reveal_requires_focus: false,
         focused: false,
         focus_awaits_mouse_up: false,
+        window_handle: window.window_handle(),
+        table_search: table_search::TableSearchState::default(),
         _subscriptions: subscriptions,
     });
 
@@ -816,6 +825,8 @@ struct LivePreviewAddon {
     note_font_family: Option<SharedString>,
     /// The family inline code is highlighted in, to clear when it changes.
     code_font_family: Option<&'static str>,
+    window_handle: gpui::AnyWindowHandle,
+    table_search: table_search::TableSearchState,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -970,6 +981,31 @@ impl Addon for LivePreviewAddon {
                     .collect()
             }
         }
+    }
+
+    fn on_buffer_search_event(
+        &mut self,
+        event: &editor::BufferSearchEvent<'_>,
+        editor: &mut Editor,
+        window: &mut Window,
+        cx: &mut Context<Editor>,
+    ) {
+        self.table_search.handle_event(event, editor, window, cx);
+    }
+
+    fn blocks_to_preserve_on_search_activation(
+        &self,
+        range: &Range<Anchor>,
+        editor: &Editor,
+        cx: &App,
+    ) -> Vec<CustomBlockId> {
+        let snapshot = editor.buffer().read(cx).snapshot(cx);
+        self.table_search
+            .tables_intersecting_range(range, &snapshot)
+    }
+
+    fn on_blocks_resized(&mut self, editor: &mut Editor, cx: &mut Context<Editor>) {
+        table_search::on_blocks_resized(&mut self.table_search, self.window_handle, editor, cx);
     }
 
     fn to_any(&self) -> &dyn std::any::Any {
@@ -2241,6 +2277,13 @@ fn apply_decorations(editor: &mut Editor, cx: &mut Context<Editor>) {
 
     let mut blocks_to_insert = Vec::new();
     let mut pending_applied = Vec::new();
+    let mut pending_tables: Vec<
+        Option<(
+            Range<Anchor>,
+            gpui::ScrollHandle,
+            Vec<table_search::MountedTableCell>,
+        )>,
+    > = Vec::new();
     // The language registry lets rendered code blocks (and code spans in
     // tables/quotes) get syntax highlighting.
     let language_registry = editor
@@ -2256,6 +2299,7 @@ fn apply_decorations(editor: &mut Editor, cx: &mut Context<Editor>) {
         embed,
     } in desired_blocks.into_values()
     {
+        let mut pending_table = None;
         let render = match &marker.kind {
             BlockRenderKind::Heading { .. } => {
                 debug_assert!(false, "headings use native line typography");
@@ -2309,13 +2353,13 @@ fn apply_decorations(editor: &mut Editor, cx: &mut Context<Editor>) {
                 )
             }
             BlockRenderKind::Table(structure) => {
-                let cell_markdown = |text: &str, cx: &mut Context<Editor>| {
+                let cell_markdown = |text: String, cx: &mut Context<Editor>| {
                     cx.new(|cx| {
                         // A pipe table row cannot contain a newline, so `<br>`
                         // is the only way to break a line inside a cell; that
                         // needs the HTML parser other blocks already enable.
                         Markdown::new_with_options(
-                            SharedString::from(text.to_string()),
+                            SharedString::from(text),
                             language_registry.clone(),
                             None,
                             markdown::MarkdownOptions {
@@ -2326,44 +2370,90 @@ fn apply_decorations(editor: &mut Editor, cx: &mut Context<Editor>) {
                         )
                     })
                 };
-                let cell_pieces = |range: &Range<Anchor>, cx: &mut Context<Editor>| {
+                let cell_pieces = |position: TableCellPosition,
+                                   range: &Range<Anchor>,
+                                   cx: &mut Context<Editor>| {
                     let start = range.start.to_offset(&snapshot);
                     let end = range.end.to_offset(&snapshot);
-                    let text: String = snapshot.text_for_range(start..end).collect();
-                    let text = wikilink_link_text(text.trim()).into_owned();
-                    split_cell_math(&text)
+                    let raw_text: String = snapshot.text_for_range(start..end).collect();
+                    let is_sentinel = table_search::is_sentinel_cell(range);
+                    let mut ui_pieces = Vec::new();
+                    let mut mounted_pieces = Vec::new();
+                    for (piece_index, segment) in table_search::map_cell_segments(&raw_text)
                         .into_iter()
-                        .map(|piece| match piece {
-                            CellSegment::Text {
-                                text,
+                        .enumerate()
+                    {
+                        match segment {
+                            table_search::MappedCellSegment::Text {
+                                markdown_source,
+                                spans,
                                 space_before,
                                 space_after,
-                            } => CellPiece::Text {
-                                markdown: cell_markdown(text, cx),
-                                space_before,
-                                space_after,
-                            },
-                            CellSegment::Math(source) => {
+                            } => {
+                                let markdown = cell_markdown(markdown_source, cx);
+                                if !is_sentinel {
+                                    let parse_completed = markdown.read(cx).is_parsed_current();
+                                    mounted_pieces.push(table_search::MountedTablePiece {
+                                        piece_index,
+                                        markdown: markdown.clone(),
+                                        spans,
+                                        parse_completed,
+                                        highlights: Vec::new(),
+                                        global_to_local: Vec::new(),
+                                        active_local_span: None,
+                                        local_visibility: Vec::new(),
+                                    });
+                                }
+                                ui_pieces.push(CellPiece::Text {
+                                    markdown,
+                                    space_before,
+                                    space_after,
+                                });
+                            }
+                            table_search::MappedCellSegment::Math(source) => {
                                 let key = MathKey {
-                                    source: SharedString::from(source.to_string()),
+                                    source: SharedString::from(source),
                                     style: MathStyle::Inline,
                                 };
                                 request_math_render(key.clone(), cx);
-                                CellPiece::Math(key)
+                                ui_pieces.push(CellPiece::Math(key));
                             }
-                        })
-                        .collect::<Vec<_>>()
+                        }
+                    }
+                    let mounted_cell = (!is_sentinel).then(|| table_search::MountedTableCell {
+                        position,
+                        range: range.clone(),
+                        pieces: mounted_pieces,
+                        unmapped_matches: Vec::new(),
+                        mapped_matches: Vec::new(),
+                    });
+                    (ui_pieces, mounted_cell)
                 };
-                let header_markdown: Vec<Vec<CellPiece>> = structure
-                    .header
-                    .iter()
-                    .map(|range| cell_pieces(range, cx))
-                    .collect();
-                let rows_markdown: Vec<Vec<Vec<CellPiece>>> = structure
-                    .rows
-                    .iter()
-                    .map(|row| row.iter().map(|range| cell_pieces(range, cx)).collect())
-                    .collect();
+                let mut mounted_cells = Vec::new();
+                let mut header_markdown: Vec<Vec<CellPiece>> =
+                    Vec::with_capacity(structure.header.len());
+                for (col, range) in structure.header.iter().enumerate() {
+                    let (ui_pieces, mounted_cell) = cell_pieces((0, col), range, cx);
+                    header_markdown.push(ui_pieces);
+                    if let Some(cell) = mounted_cell {
+                        mounted_cells.push(cell);
+                    }
+                }
+                let mut rows_markdown: Vec<Vec<Vec<CellPiece>>> =
+                    Vec::with_capacity(structure.rows.len());
+                for (row_ix, row) in structure.rows.iter().enumerate() {
+                    let mut row_ui = Vec::with_capacity(row.len());
+                    for (col, range) in row.iter().enumerate() {
+                        let (ui_pieces, mounted_cell) = cell_pieces((row_ix + 1, col), range, cx);
+                        row_ui.push(ui_pieces);
+                        if let Some(cell) = mounted_cell {
+                            mounted_cells.push(cell);
+                        }
+                    }
+                    rows_markdown.push(row_ui);
+                }
+                let scroll_handle = gpui::ScrollHandle::new();
+                pending_table = Some((marker.range.clone(), scroll_handle, mounted_cells));
                 let column_metrics = table_column_metrics(structure, &snapshot);
                 render_table_block(
                     structure.clone(),
@@ -2537,20 +2627,38 @@ fn apply_decorations(editor: &mut Editor, cx: &mut Context<Editor>) {
             marker.height_estimate,
             marker.indent_columns,
         ));
+        pending_tables.push(pending_table);
     }
 
-    if !block_ids_to_remove.is_empty() {
+    let detached_pending = if !block_ids_to_remove.is_empty() {
         let autoscroll = if blocks_to_insert.is_empty() {
             block_autoscroll.take()
         } else {
             None
         };
+        let detached = editor.addon_mut::<LivePreviewAddon>().and_then(|addon| {
+            let detached = addon
+                .table_search
+                .detach_pending_reveal_for_removal(&block_ids_to_remove);
+            addon.table_search.remove_tables(&block_ids_to_remove, cx);
+            detached
+        });
         editor.remove_blocks(block_ids_to_remove, autoscroll, cx);
-    }
+        detached
+    } else {
+        None
+    };
+    let inserted_any_blocks = !blocks_to_insert.is_empty();
+    let mut newly_mounted_tables = Vec::new();
     if !blocks_to_insert.is_empty() {
         let block_ids = editor.insert_blocks(blocks_to_insert, block_autoscroll.take(), cx);
-        for ((range, source, below, collapsed, kind, height_estimate, indent_columns), block_id) in
-            pending_applied.into_iter().zip(block_ids)
+        for (
+            ((range, source, below, collapsed, kind, height_estimate, indent_columns), table_data),
+            block_id,
+        ) in pending_applied
+            .into_iter()
+            .zip(pending_tables)
+            .zip(block_ids)
         {
             new_applied_blocks.push(AppliedBlock {
                 range,
@@ -2562,12 +2670,50 @@ fn apply_decorations(editor: &mut Editor, cx: &mut Context<Editor>) {
                 collapsed,
                 block_id,
             });
+            if let Some((table_range, scroll_handle, cells)) = table_data {
+                let parse_subscriptions =
+                    table_search::subscribe_table_parse_notifications(block_id, &cells, cx);
+                newly_mounted_tables.push((
+                    block_id,
+                    table_search::MountedTable::new(
+                        table_range,
+                        scroll_handle,
+                        cells,
+                        parse_subscriptions,
+                    ),
+                ));
+            }
         }
     }
 
     if let Some(addon) = editor.addon_mut::<LivePreviewAddon>() {
         addon.applied_blocks = new_applied_blocks;
         addon.markdown_blocks = markdown_blocks;
+        for (block_id, table) in newly_mounted_tables {
+            addon
+                .table_search
+                .register_table(block_id, table, &snapshot, cx);
+        }
+        addon.table_search.refresh_after_recompute(&snapshot, cx);
+    }
+
+    if let Some((window_handle, generation, activation_id, block_id)) =
+        table_search::post_apply_decorations_reveal(
+            editor,
+            detached_pending,
+            inserted_any_blocks,
+            &snapshot,
+            cx,
+        )
+    {
+        table_search::defer_ensure_pending_reveal_block_visible(
+            window_handle,
+            generation,
+            activation_id,
+            block_id,
+            cx,
+        );
+        cx.notify();
     }
 }
 
@@ -2706,6 +2852,7 @@ fn clear_decorations(
     editor.set_concealments(TypeId::of::<LivePreviewFoldTag>(), Vec::new(), cx);
     if let Some(addon) = editor.addon_mut::<LivePreviewAddon>() {
         addon.concealed_math.clear();
+        addon.table_search.clear_mounted_tables(cx);
     }
     apply_math_line_styles(editor, cx);
     if !applied_blocks.is_empty() {
@@ -3956,41 +4103,29 @@ fn code_span_ranges(text: &str) -> Vec<Range<usize>> {
 /// wikilink in the body does.
 const RENDERED_WIKILINK_SCHEME: &str = "oneide-wikilink:";
 
-/// Wikilinks are concealed on the buffer text by `scan_wikilinks`, but a
-/// table cell, callout body, or embed is rendered by the markdown crate,
-/// which has no wikilink support, so the raw `[[..]]` would reach the screen.
-/// Rewrite each to a markdown link labeled with the text concealment shows,
-/// which the widget can open. A target or label that markdown link syntax
-/// cannot carry falls back to the plain display text.
-fn wikilink_link_text(text: &str) -> Cow<'_, str> {
-    replace_wikilinks(text, |inner, display| {
-        let target = match inner.find('|') {
-            // Inside a pipe table the alias pipe is escaped as `\|`.
-            Some(pipe) => inner[..pipe].trim_end_matches('\\'),
-            None => inner,
-        }
-        .trim();
-        let carries = |text: &str, forbidden: &[char]| !text.contains(forbidden);
-        if target.is_empty()
-            || !carries(target, &['<', '>', '\\'])
-            || !carries(display, &['[', ']'])
-        {
-            return display.to_string();
-        }
-        format!("[{display}](<{RENDERED_WIKILINK_SCHEME}{target}>)")
-    })
+/// Returns the link target when a wikilink can be rewritten to markdown link
+/// syntax, or `None` when it falls back to its plain display text.
+fn format_wikilink_target<'a>(inner: &'a str, display: &str) -> Option<&'a str> {
+    let target = match inner.find('|') {
+        // Inside a pipe table the alias pipe is escaped as `\|`.
+        Some(pipe) => inner[..pipe].trim_end_matches('\\'),
+        None => inner,
+    }
+    .trim();
+    let carries = |text: &str, forbidden: &[char]| !text.contains(forbidden);
+    if target.is_empty() || !carries(target, &['<', '>', '\\']) || !carries(display, &['[', ']']) {
+        return None;
+    }
+    Some(target)
 }
 
-/// Rewrites each `[[..]]` in `text` to `replacement(inner, display)`, where
-/// `display` is what concealment shows for it. Embeds (`![[..]]`) and code
-/// spans are left raw, matching `scan_wikilinks`.
-fn replace_wikilinks(text: &str, replacement: impl Fn(&str, &str) -> String) -> Cow<'_, str> {
+/// Scans `[[..]]` wikilinks in `text`, skipping embeds (`![[..]]`) and code
+/// spans, and invokes `visit(construct_range, inner, display_range)` for each.
+fn for_each_wikilink(text: &str, mut visit: impl FnMut(Range<usize>, &str, Range<usize>)) {
     if !text.contains("[[") {
-        return Cow::Borrowed(text);
+        return;
     }
     let code_spans = code_span_ranges(text);
-    let mut out = String::new();
-    let mut copied = 0;
     let mut search_from = 0;
     while let Some(open_offset) = text[search_from..].find("[[") {
         let open = search_from + open_offset;
@@ -4016,14 +4151,107 @@ fn replace_wikilinks(text: &str, replacement: impl Fn(&str, &str) -> String) -> 
 
         // `[[target|alias]]` shows the alias; everything else shows the inner
         // text verbatim, so `[[Note#heading]]` keeps its heading.
-        let display = match inner.find('|') {
-            Some(pipe) => &inner[pipe + 1..],
-            None => inner,
+        let display_start = match inner.find('|') {
+            Some(pipe) => open + 2 + pipe + 1,
+            None => open + 2,
         };
-        out.push_str(&text[copied..open]);
-        out.push_str(&replacement(inner, display));
-        copied = close + 2;
+        visit(open..close + 2, inner, display_start..close);
     }
+}
+
+/// Wikilinks are concealed on the buffer text by `scan_wikilinks`, but a
+/// table cell, callout body, or embed is rendered by the markdown crate,
+/// which has no wikilink support, so the raw `[[..]]` would reach the screen.
+/// Rewrite each to a markdown link labeled with the text concealment shows,
+/// which the widget can open. A target or label that markdown link syntax
+/// cannot carry falls back to the plain display text.
+fn wikilink_link_text(text: &str) -> Cow<'_, str> {
+    replace_wikilinks(text, |inner, display| {
+        match format_wikilink_target(inner, display) {
+            Some(target) => format!("[{display}](<{RENDERED_WIKILINK_SCHEME}{target}>)"),
+            None => display.to_string(),
+        }
+    })
+}
+
+/// Rewrites wikilinks in `text` identically to `wikilink_link_text`, while
+/// recording 1-to-1 UTF-8 byte spans from `(base_offset + input_offset)` to
+/// output offsets for original content bytes (excluding generated link syntax).
+pub(crate) fn wikilink_link_text_with_spans(
+    text: &str,
+    base_offset: usize,
+) -> (String, Vec<table_search::SourceSpan>) {
+    let mut out = String::with_capacity(text.len());
+    let mut spans = Vec::new();
+    let mut copied = 0;
+
+    for_each_wikilink(text, |construct, inner, display_range| {
+        if copied < construct.start {
+            let out_start = out.len();
+            out.push_str(&text[copied..construct.start]);
+            spans.push(table_search::SourceSpan {
+                cell_range: (base_offset + copied)..(base_offset + construct.start),
+                piece_range: out_start..out.len(),
+            });
+        }
+        let display = &text[display_range.clone()];
+        let cell_display_range =
+            (base_offset + display_range.start)..(base_offset + display_range.end);
+        match format_wikilink_target(inner, display) {
+            Some(target) => {
+                out.push('[');
+                let out_start = out.len();
+                out.push_str(display);
+                let out_end = out.len();
+                out.push_str("](<");
+                out.push_str(RENDERED_WIKILINK_SCHEME);
+                out.push_str(target);
+                out.push_str(">)");
+                if !display.is_empty() {
+                    spans.push(table_search::SourceSpan {
+                        cell_range: cell_display_range,
+                        piece_range: out_start..out_end,
+                    });
+                }
+            }
+            None => {
+                let out_start = out.len();
+                out.push_str(display);
+                if !display.is_empty() {
+                    spans.push(table_search::SourceSpan {
+                        cell_range: cell_display_range,
+                        piece_range: out_start..out.len(),
+                    });
+                }
+            }
+        }
+        copied = construct.end;
+    });
+
+    if copied < text.len() {
+        let out_start = out.len();
+        out.push_str(&text[copied..]);
+        spans.push(table_search::SourceSpan {
+            cell_range: (base_offset + copied)..(base_offset + text.len()),
+            piece_range: out_start..out.len(),
+        });
+    }
+
+    (out, spans)
+}
+
+/// Rewrites each `[[..]]` in `text` to `replacement(inner, display)`, where
+/// `display` is what concealment shows for it. Embeds (`![[..]]`) and code
+/// spans are left raw, matching `scan_wikilinks`.
+fn replace_wikilinks(text: &str, replacement: impl Fn(&str, &str) -> String) -> Cow<'_, str> {
+    let mut out = String::new();
+    let mut copied = 0;
+    for_each_wikilink(text, |construct, inner, display_range| {
+        let display = &text[display_range];
+        out.push_str(&text[copied..construct.start]);
+        out.push_str(&replacement(inner, display));
+        copied = construct.end;
+    });
     if copied == 0 {
         return Cow::Borrowed(text);
     }
@@ -5115,49 +5343,6 @@ fn apply_table_structural_change(
 
 /// The editable table widget: rendered grid, click-to-edit cells, and
 /// add-row/add-column affordances.
-#[allow(clippy::too_many_arguments)]
-/// A run of a table cell's text: Markdown, or an inline formula, which the
-/// `markdown` crate does not render.
-enum CellSegment<'a> {
-    Text {
-        text: &'a str,
-        space_before: bool,
-        space_after: bool,
-    },
-    Math(&'a str),
-}
-
-/// Splits a cell's text around its `$...$` and `\(...\)` formulas, with the
-/// same delimiter rules as the editor's inline math. pulldown-cmark finds the
-/// dollar ones, so a `$` inside a code span or escaped as `\$` stays text. A
-/// cell is one line, so `\[...\]` there is never display math.
-fn split_cell_math(text: &str) -> Vec<CellSegment<'_>> {
-    let formulas = cell_math_ranges(text);
-    if formulas.is_empty() {
-        return vec![CellSegment::Text {
-            text,
-            space_before: false,
-            space_after: false,
-        }];
-    }
-
-    let mut segments = Vec::new();
-    let mut cursor = 0;
-    for (construct, source) in formulas {
-        if let Some(between) = text.get(cursor..construct.start) {
-            push_cell_text(&mut segments, between);
-        }
-        if let Some(source) = text.get(source) {
-            segments.push(CellSegment::Math(source));
-        }
-        cursor = construct.end;
-    }
-    if let Some(rest) = text.get(cursor..) {
-        push_cell_text(&mut segments, rest);
-    }
-    segments
-}
-
 fn cell_math_ranges(text: &str) -> Vec<(Range<usize>, Range<usize>)> {
     let mut formulas = Vec::new();
     let mut code = Vec::new();
@@ -5276,18 +5461,6 @@ fn closes_before_digit(text: &str, close_end: usize) -> bool {
         .is_some_and(|character| character.is_ascii_digit())
 }
 
-fn push_cell_text<'a>(segments: &mut Vec<CellSegment<'a>>, text: &'a str) {
-    let trimmed = text.trim();
-    if trimmed.is_empty() {
-        return;
-    }
-    segments.push(CellSegment::Text {
-        text: trimmed,
-        space_before: text.starts_with(char::is_whitespace),
-        space_after: text.ends_with(char::is_whitespace),
-    });
-}
-
 /// What a table cell draws: its Markdown runs and the formulas between them.
 enum CellPiece {
     Text {
@@ -5301,7 +5474,7 @@ enum CellPiece {
 fn render_cell_pieces(
     cell_id: SharedString,
     pieces: &[CellPiece],
-    markdown_element: &dyn Fn(&Entity<Markdown>) -> MarkdownElement,
+    markdown_element: &dyn Fn(usize, &Entity<Markdown>) -> MarkdownElement,
 ) -> AnyElement {
     // `min_w_0` is load-bearing: as a flex item the markdown container would
     // otherwise take its min-content width, which for text measured without a
@@ -5311,7 +5484,7 @@ fn render_cell_pieces(
     if let [CellPiece::Text { markdown, .. }] = pieces {
         return div()
             .min_w_0()
-            .child(markdown_element(markdown))
+            .child(markdown_element(0, markdown))
             .into_any_element();
     }
     h_flex()
@@ -5333,7 +5506,7 @@ fn render_cell_pieces(
                     .when(*space_after && index + 1 < pieces.len(), |this| {
                         this.mr(rems(0.3))
                     })
-                    .child(markdown_element(markdown))
+                    .child(markdown_element(index, markdown))
                     .into_any_element(),
                 CellPiece::Math(key) => {
                     let key = key.clone();
@@ -5402,11 +5575,31 @@ fn render_table_block(
     indent_columns: u32,
 ) -> RenderBlock {
     Arc::new(move |block_cx| {
+        let block_id = match block_cx.block_id {
+            BlockId::Custom(id) => Some(id),
+            _ => None,
+        };
         let style = {
             let mut style = block_markdown_style(block_cx.window, block_cx.app);
             style.height_is_multiple_of_line_height = true;
             style
         };
+        let (layout_ctx, pending_fallback_target, scroll_handle) = block_id
+            .and_then(|block_id| {
+                let entity = editor.upgrade()?;
+                let editor_ref = entity.read(block_cx.app);
+                let edit_epoch = table_search::current_edit_epoch(editor_ref, block_cx.app);
+                let addon = editor_ref.addon::<LivePreviewAddon>()?;
+                addon
+                    .table_search
+                    .set_table_line_height(block_id, block_cx.line_height);
+                Some((
+                    Some(addon.table_search.layout_context(block_id, edit_epoch)),
+                    addon.table_search.pending_fallback_target(block_id),
+                    addon.table_search.scroll_handle(block_id),
+                ))
+            })
+            .unwrap_or((None, None, None));
         let gutter_width =
             block_cx.margins.gutter.full_width() + block_cx.em_width * indent_columns as f32;
         let max_width = block_cx.max_width;
@@ -5429,21 +5622,91 @@ fn render_table_block(
                 .max(gpui::px(200.));
         let colors = block_cx.app.theme().colors().clone();
         let text_pressed = Rc::new(std::cell::Cell::new(false));
-        let cell_markdown_element = |markdown: &Entity<Markdown>| {
-            let editor = editor.clone();
-            let text_pressed = text_pressed.clone();
-            MarkdownElement::new(markdown.clone(), style.clone())
-                .on_url_click(move |url, window, cx| {
-                    open_rendered_link(&editor, &url, None, window, cx)
-                })
-                // Reported only for a press off any link. Blocking it keeps
-                // the markdown from taking focus for a selection; the cell's
-                // own press handler opens the cell editor instead.
-                .on_source_click(move |_, _, _, _| {
-                    text_pressed.set(true);
-                    true
-                })
-        };
+        let cell_markdown_element =
+            |position: TableCellPosition, piece_index: usize, markdown: &Entity<Markdown>| {
+                let editor = editor.clone();
+                let text_pressed = text_pressed.clone();
+                let (has_highlights, unhighlighted_ranges) = block_id
+                    .and_then(|block_id| {
+                        let entity = editor.upgrade()?;
+                        let addon = entity.read(block_cx.app).addon::<LivePreviewAddon>()?;
+                        let has_highlights = addon.table_search.piece_has_highlights(
+                            block_id,
+                            position,
+                            piece_index,
+                        );
+                        let unhighlighted = addon.table_search.pending_unhighlighted_ranges(
+                            block_id,
+                            position,
+                            piece_index,
+                        );
+                        Some((has_highlights, unhighlighted))
+                    })
+                    .unwrap_or((false, None));
+                let mut element = MarkdownElement::new(markdown.clone(), style.clone())
+                    .on_url_click({
+                        let editor = editor.clone();
+                        move |url, window, cx| open_rendered_link(&editor, &url, None, window, cx)
+                    })
+                    // Reported only for a press off any link. Blocking it keeps
+                    // the markdown from taking focus for a selection; the cell's
+                    // own press handler opens the cell editor instead.
+                    .on_source_click(move |_, _, _, _| {
+                        text_pressed.set(true);
+                        true
+                    });
+                if has_highlights && let Some(layout_ctx) = layout_ctx {
+                    let weak_editor = editor.clone();
+                    element = element.on_search_highlights_layout(
+                        move |bounds_per_highlight, window, cx| {
+                            let bounds_owned = bounds_per_highlight.to_vec();
+                            let weak_editor = weak_editor.clone();
+                            window.defer(cx, move |window, cx| {
+                                weak_editor
+                                    .update(cx, |editor, cx| {
+                                        table_search::handle_piece_highlights_layout(
+                                            editor,
+                                            layout_ctx,
+                                            position,
+                                            piece_index,
+                                            &bounds_owned,
+                                            window,
+                                            cx,
+                                        );
+                                    })
+                                    .ok();
+                            });
+                        },
+                    );
+                }
+                if let Some(ranges) = unhighlighted_ranges
+                    && let Some(layout_ctx) = layout_ctx
+                {
+                    element = element.on_source_ranges_layout(
+                        ranges,
+                        move |bounds_per_range, window, cx| {
+                            let bounds_owned = bounds_per_range.to_vec();
+                            let weak_editor = editor.clone();
+                            window.defer(cx, move |window, cx| {
+                                weak_editor
+                                    .update(cx, |editor, cx| {
+                                        table_search::handle_unhighlighted_piece_layout(
+                                            editor,
+                                            layout_ctx,
+                                            position,
+                                            piece_index,
+                                            &bounds_owned,
+                                            window,
+                                            cx,
+                                        );
+                                    })
+                                    .ok();
+                            });
+                        },
+                    );
+                }
+                element
+            };
 
         let (active_range, active_editor) = editor
             .upgrade()
@@ -5616,6 +5879,19 @@ fn render_table_block(
                 .unwrap_or(CellAlignment::None);
 
             let is_sentinel = cell_range.start == Anchor::Min && cell_range.end == Anchor::Min;
+            let search_tint = if is_sentinel {
+                table_search::CellSearchTint::None
+            } else {
+                block_id
+                    .and_then(|block_id| {
+                        let entity = editor.upgrade()?;
+                        entity
+                            .read(block_cx.app)
+                            .addon::<LivePreviewAddon>()
+                            .map(|addon| addon.table_search.cell_tint(block_id, position))
+                    })
+                    .unwrap_or(table_search::CellSearchTint::None)
+            };
             let mut cell = div()
                 .debug_selector(|| {
                     format!(
@@ -5646,6 +5922,13 @@ fn render_table_block(
                     this.bg(colors.elevated_surface_background)
                         .font_weight(FontWeight::BOLD)
                 })
+                .when(search_tint == table_search::CellSearchTint::Match, |this| {
+                    this.bg(colors.search_match_background)
+                })
+                .when(
+                    search_tint == table_search::CellSearchTint::ActiveMatch,
+                    |this| this.bg(colors.search_active_match_background),
+                )
                 .when(in_selected_unit, |this| {
                     this.bg(colors.element_selected)
                         .border_color(colors.border_focused)
@@ -5766,7 +6049,9 @@ fn render_table_block(
                         )
                         .into(),
                         pieces,
-                        &cell_markdown_element,
+                        &|piece_index, markdown| {
+                            cell_markdown_element(position, piece_index, markdown)
+                        },
                     ))
                     .cursor_text()
                     .on_mouse_down(MouseButton::Left, {
@@ -5785,7 +6070,67 @@ fn render_table_block(
                         }
                     });
             }
-            cell
+            let report_active_cell = is_active
+                && layout_ctx.is_some_and(|ctx| {
+                    editor
+                        .upgrade()
+                        .and_then(|entity| entity.read(block_cx.app).addon::<LivePreviewAddon>())
+                        .is_some_and(|addon| {
+                            addon
+                                .table_search
+                                .has_pending_candidate_in_cell(ctx.block_id, position)
+                        })
+                });
+            if let Some(layout_ctx) = layout_ctx
+                && report_active_cell
+            {
+                let weak_editor = editor.clone();
+                table_search::ReportBounds::new(
+                    cell.into_any_element(),
+                    move |bounds, window, cx| {
+                        let weak_editor = weak_editor.clone();
+                        window.defer(cx, move |window, cx| {
+                            weak_editor
+                                .update(cx, |editor, cx| {
+                                    table_search::handle_active_cell_bounds_layout(
+                                        editor, layout_ctx, position, bounds, window, cx,
+                                    );
+                                })
+                                .ok();
+                        });
+                    },
+                )
+                .into_any_element()
+            } else if let Some(layout_ctx) = layout_ctx
+                && let Some(table_search::FallbackBoundsTarget::Cell(target_pos)) =
+                    pending_fallback_target
+                && target_pos == position
+            {
+                let weak_editor = editor.clone();
+                table_search::ReportBounds::new(
+                    cell.into_any_element(),
+                    move |bounds, window, cx| {
+                        let weak_editor = weak_editor.clone();
+                        window.defer(cx, move |window, cx| {
+                            weak_editor
+                                .update(cx, |editor, cx| {
+                                    table_search::handle_fallback_bounds_layout(
+                                        editor,
+                                        layout_ctx,
+                                        table_search::FallbackBoundsTarget::Cell(target_pos),
+                                        bounds,
+                                        window,
+                                        cx,
+                                    );
+                                })
+                                .ok();
+                        });
+                    },
+                )
+                .into_any_element()
+            } else {
+                cell.into_any_element()
+            }
         };
 
         let record_press = {
@@ -6216,7 +6561,7 @@ fn render_table_block(
             }
         };
 
-        div()
+        let table_element = div()
             .pl(gutter_width)
             .w(max_width)
             // Flex, not block: the table column should take its content
@@ -6248,6 +6593,9 @@ fn render_table_block(
                                     .debug_selector(|| "mdlp-table-scroll".into())
                                     .max_w(grid_max_width)
                                     .overflow_x_scroll()
+                                    .when_some(scroll_handle.as_ref(), |this, handle| {
+                                        this.track_scroll(handle)
+                                    })
                                     // Without this, GPUI turns a vertical wheel
                                     // delta into horizontal scrolling because the
                                     // container has no vertical overflow, so
@@ -6374,7 +6722,32 @@ fn render_table_block(
                             }),
                     ),
             )
+            .into_any_element();
+        if let Some(layout_ctx) = layout_ctx
+            && let Some(table_search::FallbackBoundsTarget::TableBoundary) = pending_fallback_target
+        {
+            let weak_editor = editor.clone();
+            table_search::ReportBounds::new(table_element, move |bounds, window, cx| {
+                let weak_editor = weak_editor.clone();
+                window.defer(cx, move |window, cx| {
+                    weak_editor
+                        .update(cx, |editor, cx| {
+                            table_search::handle_fallback_bounds_layout(
+                                editor,
+                                layout_ctx,
+                                table_search::FallbackBoundsTarget::TableBoundary,
+                                bounds,
+                                window,
+                                cx,
+                            );
+                        })
+                        .ok();
+                });
+            })
             .into_any_element()
+        } else {
+            table_element
+        }
     })
 }
 

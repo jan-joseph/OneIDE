@@ -537,7 +537,8 @@ pub struct Markdown {
     context_menu_selected_text: Option<SharedString>,
     context_menu_selected_markdown: Option<SharedString>,
     search_highlights: Rc<[Range<usize>]>,
-    active_search_highlight: Option<usize>,
+    // ONEIDE: Support contiguous spans of active local highlight indices for disjoint fragments of one match.
+    active_search_highlight: Option<Range<usize>>,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -991,6 +992,11 @@ impl Markdown {
         self.pending_parse.is_some()
     }
 
+    // ONEIDE: True when parsing has finished and `parsed_markdown` matches `source`.
+    pub fn is_parsed_current(&self) -> bool {
+        !self.is_parsing() && self.source == self.parsed_markdown.source
+    }
+
     pub fn scroll_to_heading_when_parsed(&mut self, slug: SharedString, cx: &mut Context<Self>) {
         if self.pending_parse.is_some() || self.options.defer_parsing || self.source.is_empty() {
             self.pending_heading_scroll = Some(slug);
@@ -1153,6 +1159,16 @@ impl Markdown {
         active: Option<usize>,
         cx: &mut Context<Self>,
     ) {
+        self.set_search_highlights_with_active_range(highlights, active.map(|ix| ix..ix + 1), cx);
+    }
+
+    // ONEIDE: Allow highlighting a contiguous span of local indices as active.
+    pub fn set_search_highlights_with_active_range(
+        &mut self,
+        highlights: Vec<Range<usize>>,
+        active: Option<Range<usize>>,
+        cx: &mut Context<Self>,
+    ) {
         debug_assert!(
             highlights
                 .windows(2)
@@ -1160,7 +1176,7 @@ impl Markdown {
         );
         self.search_highlights = highlights.into();
         self.active_search_highlight =
-            active.filter(|active| *active < self.search_highlights.len());
+            normalize_active_highlight_range(active, self.search_highlights.len());
         cx.notify();
     }
 
@@ -1173,7 +1189,16 @@ impl Markdown {
     }
 
     pub fn set_active_search_highlight(&mut self, active: Option<usize>, cx: &mut Context<Self>) {
-        let active = active.filter(|active| *active < self.search_highlights.len());
+        self.set_active_search_highlight_range(active.map(|ix| ix..ix + 1), cx);
+    }
+
+    // ONEIDE: Update the active search highlight span without replacing all highlights.
+    pub fn set_active_search_highlight_range(
+        &mut self,
+        active: Option<Range<usize>>,
+        cx: &mut Context<Self>,
+    ) {
+        let active = normalize_active_highlight_range(active, self.search_highlights.len());
         if self.active_search_highlight != active {
             self.active_search_highlight = active;
             cx.notify();
@@ -1186,6 +1211,13 @@ impl Markdown {
 
     pub fn active_search_highlight(&self) -> Option<usize> {
         self.active_search_highlight
+            .as_ref()
+            .map(|range| range.start)
+    }
+
+    // ONEIDE: Contiguous span of active local search highlight indices.
+    pub fn active_search_highlight_range(&self) -> Option<Range<usize>> {
+        self.active_search_highlight.clone()
     }
 
     fn copy(&self, text: &RenderedText, _: &mut Window, cx: &mut Context<Self>) {
@@ -1922,6 +1954,14 @@ pub struct MarkdownElement {
     on_checkbox_toggle: Option<CheckboxToggleCallback>,
     on_mermaid_zoom: Option<MermaidZoomCallback>,
     image_resolver: Option<Box<dyn Fn(&str, &App) -> Option<ImageSource>>>,
+    // ONEIDE: Optional post-layout callback reporting bounds for search highlights.
+    on_search_highlights_layout: Option<Rc<dyn Fn(&[Vec<Bounds<Pixels>>], &mut Window, &mut App)>>,
+    // ONEIDE: Optional post-layout callback measuring specific source ranges
+    // without painting search highlights (used for dismissed-bar reveal).
+    on_source_ranges_layout: Option<(
+        Vec<Range<usize>>,
+        Rc<dyn Fn(&[Vec<Bounds<Pixels>>], &mut Window, &mut App)>,
+    )>,
     show_root_block_markers: bool,
     autoscroll: AutoscrollBehavior,
     /// Test-only hook to observe the laid-out text when this element is
@@ -1950,6 +1990,8 @@ impl MarkdownElement {
             on_checkbox_toggle: None,
             on_mermaid_zoom: None,
             image_resolver: None,
+            on_search_highlights_layout: None,
+            on_source_ranges_layout: None,
             show_root_block_markers: false,
             autoscroll: AutoscrollBehavior::Propagate,
             #[cfg(test)]
@@ -2001,6 +2043,27 @@ impl MarkdownElement {
         handler: impl Fn(SharedString, &mut Window, &mut App) + 'static,
     ) -> Self {
         self.on_url_click = Some(Rc::new(handler));
+        self
+    }
+
+    // ONEIDE: Optional callback invoked after prepaint of a current parse with the
+    // laid-out bounds for each range in `Markdown::search_highlights()`.
+    pub fn on_search_highlights_layout(
+        mut self,
+        handler: impl Fn(&[Vec<Bounds<Pixels>>], &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_search_highlights_layout = Some(Rc::new(handler));
+        self
+    }
+
+    // ONEIDE: Optional callback measuring specific piece-local source ranges
+    // after prepaint of a current parse without painting search highlights.
+    pub fn on_source_ranges_layout(
+        mut self,
+        ranges: Vec<Range<usize>>,
+        handler: impl Fn(&[Vec<Bounds<Pixels>>], &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_source_ranges_layout = Some((ranges, Rc::new(handler)));
         self
     }
 
@@ -2824,7 +2887,7 @@ impl Element for MarkdownElement {
             let selection = &markdown.selection;
             MarkdownHighlights {
                 search_highlights: markdown.search_highlights.clone(),
-                active_search_highlight: markdown.active_search_highlight,
+                active_search_highlight: markdown.active_search_highlight.clone(),
                 search_match_color: colors.search_match_background,
                 active_search_match_color: colors.search_active_match_background,
                 selection: (selection.start < selection.end).then(|| {
@@ -2837,10 +2900,18 @@ impl Element for MarkdownElement {
             }
         };
 
-        let (parsed_markdown, images, active_root_block, render_mermaid_diagrams, mermaid_state) = {
+        let (
+            parsed_markdown,
+            is_current_parse,
+            images,
+            active_root_block,
+            render_mermaid_diagrams,
+            mermaid_state,
+        ) = {
             let markdown = self.markdown.read(cx);
             (
                 markdown.parsed_markdown.clone(),
+                markdown.is_parsed_current(),
                 markdown.images_by_source_offset.clone(),
                 markdown.active_root_block,
                 markdown.options.render_mermaid_diagrams,
@@ -3637,6 +3708,7 @@ impl Element for MarkdownElement {
                 .update(cx, |markdown, _| markdown.clear_code_block_scroll_handles());
         }
         let mut rendered_markdown = builder.build();
+        rendered_markdown.is_current_parse = is_current_parse;
         #[cfg(test)]
         if let Some(on_render) = self.on_render.as_ref() {
             on_render(rendered_markdown.text.clone());
@@ -3662,6 +3734,44 @@ impl Element for MarkdownElement {
         let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
         rendered_markdown.element.prepaint(window, cx);
         self.autoscroll(&rendered_markdown.text, window, cx);
+        // ONEIDE: Report laid-out bounds for search highlights after a current parse.
+        if rendered_markdown.is_current_parse
+            && let Some(on_search_highlights_layout) = self.on_search_highlights_layout.as_ref()
+        {
+            let (is_current, search_highlights) = {
+                let markdown = self.markdown.read(cx);
+                (
+                    markdown.is_parsed_current(),
+                    markdown.search_highlights.clone(),
+                )
+            };
+            if is_current {
+                let bounds_per_highlight = search_highlights
+                    .iter()
+                    .map(|range| {
+                        rendered_markdown
+                            .text
+                            .bounds_for_source_range(range.clone())
+                    })
+                    .collect::<Vec<_>>();
+                on_search_highlights_layout(&bounds_per_highlight, window, cx);
+            }
+        }
+        // ONEIDE: Measure specific source ranges without painted highlights (e.g. dismissed Find).
+        if rendered_markdown.is_current_parse
+            && let Some((ranges, on_source_ranges_layout)) = self.on_source_ranges_layout.as_ref()
+            && self.markdown.read(cx).is_parsed_current()
+        {
+            let bounds_per_range = ranges
+                .iter()
+                .map(|range| {
+                    rendered_markdown
+                        .text
+                        .bounds_for_source_range(range.clone())
+                })
+                .collect::<Vec<_>>();
+            on_source_ranges_layout(&bounds_per_range, window, cx);
+        }
         hitbox
     }
 
@@ -4064,7 +4174,7 @@ struct MarkdownElementBuilder {
 struct MarkdownHighlights {
     /// Search highlights, sorted by range start.
     search_highlights: Rc<[Range<usize>]>,
-    active_search_highlight: Option<usize>,
+    active_search_highlight: Option<Range<usize>>,
     search_match_color: Hsla,
     active_search_match_color: Hsla,
     selection: Option<(Range<usize>, Hsla)>,
@@ -4097,7 +4207,11 @@ impl MarkdownHighlights {
             }
             let clamped = range.start.max(source_range.start)..range.end.min(source_range.end);
             if clamped.start < clamped.end {
-                let color = if Some(ix) == self.active_search_highlight {
+                let is_active = self
+                    .active_search_highlight
+                    .as_ref()
+                    .is_some_and(|active| active.contains(&ix));
+                let color = if is_active {
                     self.active_search_match_color
                 } else {
                     self.search_match_color
@@ -4666,6 +4780,7 @@ impl MarkdownElementBuilder {
                 image_links: self.rendered_image_links.into(),
                 footnote_refs: self.rendered_footnote_refs.into(),
             },
+            is_current_parse: false,
         }
     }
 }
@@ -5086,6 +5201,19 @@ fn source_index_for_rendered(mappings: &[SourceMapping], rendered_index: usize) 
 pub struct RenderedMarkdown {
     element: AnyElement,
     text: RenderedText,
+    is_current_parse: bool,
+}
+
+// ONEIDE: Clamp and validate an active search highlight span against the highlight count.
+fn normalize_active_highlight_range(
+    active: Option<Range<usize>>,
+    len: usize,
+) -> Option<Range<usize>> {
+    active.and_then(|range| {
+        let start = range.start.min(len);
+        let end = range.end.min(len);
+        (start < end).then_some(start..end)
+    })
 }
 
 #[derive(Clone)]
@@ -5916,6 +6044,192 @@ mod tests {
             markdown.set_active_search_highlight(Some(3), cx);
             assert_eq!(markdown.active_search_highlight(), None);
         });
+    }
+
+    #[gpui::test]
+    fn test_active_search_highlight_span_colors_all_fragments(cx: &mut TestAppContext) {
+        ensure_theme_initialized(cx);
+        let cx = cx.add_empty_window();
+        let markdown = cx.new(|cx| Markdown::new("alpha beta gamma delta".into(), None, None, cx));
+        cx.run_until_parked();
+
+        markdown.update(cx, |markdown, cx| {
+            // Indices 0..2 belong to one match with disjoint fragments; index 2 is another match.
+            markdown.set_search_highlights_with_active_range(
+                vec![0..5, 6..10, 11..16],
+                Some(0..2),
+                cx,
+            );
+            assert_eq!(markdown.active_search_highlight(), Some(0));
+            assert_eq!(markdown.active_search_highlight_range(), Some(0..2));
+        });
+
+        let match_bg = gpui::blue();
+        let active_bg = gpui::red();
+        let (rendered, _) = cx.draw(
+            Default::default(),
+            size(px(400.), px(100.)),
+            |window, cx| {
+                let mut theme = (**cx.theme()).clone();
+                theme.styles.colors.search_match_background = match_bg;
+                theme.styles.colors.search_active_match_background = active_bg;
+                let mut style = MarkdownStyle::themed(MarkdownFont::Editor, window, cx);
+                style.theme = Some(Arc::new(theme));
+                MarkdownElement::new(markdown.clone(), style)
+            },
+        );
+        assert_ne!(match_bg, active_bg);
+        assert_eq!(rendered.text.lines.len(), 1);
+        let highlights = &rendered.text.lines[0].highlights;
+        assert_eq!(highlights.len(), 3);
+        assert_eq!(highlights[0], (0..5, active_bg));
+        assert_eq!(highlights[1], (6..10, active_bg));
+        assert_eq!(highlights[2], (11..16, match_bg));
+
+        markdown.update(cx, |markdown, cx| {
+            // Out-of-bounds clamp to empty range clears active span.
+            markdown.set_active_search_highlight_range(Some(3..5), cx);
+            assert_eq!(markdown.active_search_highlight_range(), None);
+            assert_eq!(markdown.active_search_highlight(), None);
+        });
+    }
+
+    #[gpui::test]
+    fn test_on_search_highlights_layout_waits_for_current_parse_and_reports_hidden(
+        cx: &mut TestAppContext,
+    ) {
+        ensure_theme_initialized(cx);
+        let cx = cx.add_empty_window();
+        let source = "hello [label](https://hidden.example)";
+        let label_start = source.find("label").unwrap();
+        let url_start = source.find("hidden").unwrap();
+
+        let markdown = cx.new(|cx| Markdown::new(source.into(), None, None, cx));
+        markdown.update(cx, |markdown, cx| {
+            assert!(markdown.is_parsing());
+            assert!(!markdown.is_parsed_current());
+            markdown.set_search_highlights(
+                vec![label_start..label_start + 5, url_start..url_start + 6],
+                Some(0),
+                cx,
+            );
+        });
+
+        let recorded: Rc<RefCell<Vec<Vec<Vec<Bounds<Pixels>>>>>> =
+            Rc::new(RefCell::new(Vec::new()));
+        // First draw while parsing is still in flight: callback must NOT fire.
+        cx.draw(
+            Default::default(),
+            size(px(400.), px(100.)),
+            |window, cx| {
+                let recorded = recorded.clone();
+                let style = MarkdownStyle::themed(MarkdownFont::Editor, window, cx);
+                MarkdownElement::new(markdown.clone(), style).on_search_highlights_layout(
+                    move |bounds, _, _| {
+                        recorded.borrow_mut().push(bounds.to_vec());
+                    },
+                )
+            },
+        );
+        assert!(
+            recorded.borrow().is_empty(),
+            "layout callback must not fire while parsing is in progress"
+        );
+
+        // Complete parsing, then draw again: callback fires with visible bounds for
+        // `label` and empty bounds for the hidden URL `hidden`.
+        cx.run_until_parked();
+        assert!(markdown.read_with(cx, |md, _| md.is_parsed_current()));
+
+        cx.draw(
+            Default::default(),
+            size(px(400.), px(100.)),
+            |window, cx| {
+                let recorded = recorded.clone();
+                let style = MarkdownStyle::themed(MarkdownFont::Editor, window, cx);
+                MarkdownElement::new(markdown.clone(), style).on_search_highlights_layout(
+                    move |bounds, _, _| {
+                        recorded.borrow_mut().push(bounds.to_vec());
+                    },
+                )
+            },
+        );
+        let calls = recorded.borrow();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].len(), 2);
+        assert!(
+            !calls[0][0].is_empty(),
+            "visible link label must have bounds"
+        );
+        assert!(
+            calls[0][1].is_empty(),
+            "hidden link URL must have no bounds"
+        );
+    }
+
+    #[gpui::test]
+    fn test_on_source_ranges_layout_waits_for_current_parse_without_highlights(
+        cx: &mut TestAppContext,
+    ) {
+        ensure_theme_initialized(cx);
+        let cx = cx.add_empty_window();
+        let source = "hello [label](https://hidden.example)";
+        let label_start = source.find("label").unwrap();
+        let url_start = source.find("hidden").unwrap();
+        let ranges = vec![label_start..label_start + 5, url_start..url_start + 6];
+
+        let markdown = cx.new(|cx| Markdown::new(source.into(), None, None, cx));
+        assert!(markdown.read_with(cx, |md, _| md.search_highlights().is_empty()));
+
+        let recorded: Rc<RefCell<Vec<Vec<Vec<Bounds<Pixels>>>>>> =
+            Rc::new(RefCell::new(Vec::new()));
+        cx.draw(
+            Default::default(),
+            size(px(400.), px(100.)),
+            |window, cx| {
+                let recorded = recorded.clone();
+                let style = MarkdownStyle::themed(MarkdownFont::Editor, window, cx);
+                MarkdownElement::new(markdown.clone(), style).on_source_ranges_layout(
+                    ranges.clone(),
+                    move |bounds, _, _| {
+                        recorded.borrow_mut().push(bounds.to_vec());
+                    },
+                )
+            },
+        );
+        assert!(
+            recorded.borrow().is_empty(),
+            "source-range layout callback must wait for current parse"
+        );
+
+        cx.run_until_parked();
+        assert!(markdown.read_with(cx, |md, _| md.is_parsed_current()));
+
+        cx.draw(
+            Default::default(),
+            size(px(400.), px(100.)),
+            |window, cx| {
+                let recorded = recorded.clone();
+                let style = MarkdownStyle::themed(MarkdownFont::Editor, window, cx);
+                MarkdownElement::new(markdown.clone(), style).on_source_ranges_layout(
+                    ranges.clone(),
+                    move |bounds, _, _| {
+                        recorded.borrow_mut().push(bounds.to_vec());
+                    },
+                )
+            },
+        );
+        let calls = recorded.borrow();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].len(), 2);
+        assert!(
+            !calls[0][0].is_empty(),
+            "visible link label must have bounds even with no painted search highlights"
+        );
+        assert!(
+            calls[0][1].is_empty(),
+            "hidden link URL must have no bounds"
+        );
     }
 
     #[gpui::test]
