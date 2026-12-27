@@ -2385,6 +2385,7 @@ async fn test_neighboring_activatable_entry_stays_within_project(cx: &mut TestAp
     let header = |path: &str| ListEntry::ProjectHeader {
         key: ProjectGroupKey::new(None, PathList::new(&[std::path::PathBuf::from(path)])),
         label: path.into(),
+        branch_name: None,
         highlight_positions: Vec::new(),
         has_running_threads: false,
         waiting_thread_count: 0,
@@ -2478,6 +2479,7 @@ async fn test_visible_entries_as_strings(cx: &mut TestAppContext) {
             ListEntry::ProjectHeader {
                 key: ProjectGroupKey::new(None, expanded_path.clone()),
                 label: "expanded-project".into(),
+                branch_name: None,
                 highlight_positions: Vec::new(),
                 has_running_threads: false,
                 waiting_thread_count: 0,
@@ -2625,6 +2627,7 @@ async fn test_visible_entries_as_strings(cx: &mut TestAppContext) {
             ListEntry::ProjectHeader {
                 key: ProjectGroupKey::new(None, collapsed_path.clone()),
                 label: "collapsed-project".into(),
+                branch_name: None,
                 highlight_positions: Vec::new(),
                 has_running_threads: false,
                 waiting_thread_count: 0,
@@ -18695,4 +18698,527 @@ fn updated_entries(sidebar: &Entity<Sidebar>, cx: &mut gpui::VisualTestContext) 
     sidebar.update(cx, |sidebar, cx| sidebar.update_entries(cx));
     cx.run_until_parked();
     visible_entries_as_strings(sidebar, cx)
+}
+
+fn project_header_branches(
+    sidebar: &Entity<Sidebar>,
+    cx: &mut gpui::VisualTestContext,
+) -> Vec<(String, Option<String>)> {
+    sidebar.read_with(cx, |sidebar, _cx| {
+        sidebar
+            .contents
+            .entries
+            .iter()
+            .filter_map(|entry| match entry {
+                ListEntry::ProjectHeader {
+                    label, branch_name, ..
+                } => Some((
+                    label.to_string(),
+                    branch_name.as_ref().map(ToString::to_string),
+                )),
+                _ => None,
+            })
+            .collect()
+    })
+}
+
+#[gpui::test]
+async fn test_project_header_shows_git_branch_and_updates_independently(cx: &mut TestAppContext) {
+    init_test(cx);
+    let fs = FakeFs::new(cx.executor());
+    fs.insert_tree(
+        util::path!("/janjoseph"),
+        serde_json::json!({ ".git": {}, "src": {} }),
+    )
+    .await;
+    fs.insert_tree(
+        util::path!("/OneIDE"),
+        serde_json::json!({ ".git": {}, "src": {} }),
+    )
+    .await;
+    fs.insert_tree(
+        util::path!("/notes"),
+        serde_json::json!({ "readme.md": "" }),
+    )
+    .await;
+    fs.set_branch_name(Path::new(util::path!("/janjoseph/.git")), Some("main"));
+    fs.set_branch_name(
+        Path::new(util::path!("/OneIDE/.git")),
+        Some("feature/search"),
+    );
+    cx.update(|cx| <dyn fs::Fs>::set_global(fs.clone(), cx));
+
+    let project_a =
+        project::Project::test(fs.clone(), [Path::new(util::path!("/janjoseph"))], cx).await;
+    let project_b =
+        project::Project::test(fs.clone(), [Path::new(util::path!("/OneIDE"))], cx).await;
+    let project_no_git =
+        project::Project::test(fs.clone(), [Path::new(util::path!("/notes"))], cx).await;
+    for project in [&project_a, &project_b, &project_no_git] {
+        project
+            .update(cx, |project, cx| project.git_scans_complete(cx))
+            .await;
+    }
+
+    let (multi_workspace, cx) =
+        cx.add_window_view(|window, cx| MultiWorkspace::test_new(project_a.clone(), window, cx));
+    multi_workspace.update_in(cx, |multi_workspace, window, cx| {
+        multi_workspace.test_add_workspace(project_b.clone(), window, cx);
+        multi_workspace.test_add_workspace(project_no_git.clone(), window, cx);
+    });
+    let sidebar = setup_sidebar(&multi_workspace, cx);
+    cx.run_until_parked();
+
+    assert_eq!(
+        project_header_branches(&sidebar, cx),
+        vec![
+            ("notes".to_string(), None),
+            ("OneIDE".to_string(), Some("feature/search".to_string())),
+            ("janjoseph".to_string(), Some("main".to_string())),
+        ]
+    );
+
+    // Changing one project's branch updates only its header.
+    fs.set_branch_name(Path::new(util::path!("/OneIDE/.git")), Some("fix/header"));
+    project_b
+        .update(cx, |project, cx| project.git_scans_complete(cx))
+        .await;
+    cx.run_until_parked();
+
+    assert_eq!(
+        project_header_branches(&sidebar, cx),
+        vec![
+            ("notes".to_string(), None),
+            ("OneIDE".to_string(), Some("fix/header".to_string())),
+            ("janjoseph".to_string(), Some("main".to_string())),
+        ]
+    );
+
+    // Detaching HEAD omits the branch suffix for that project only.
+    fs.set_branch_name(Path::new(util::path!("/janjoseph/.git")), None::<&str>);
+    project_a
+        .update(cx, |project, cx| project.git_scans_complete(cx))
+        .await;
+    cx.run_until_parked();
+
+    assert_eq!(
+        project_header_branches(&sidebar, cx),
+        vec![
+            ("notes".to_string(), None),
+            ("OneIDE".to_string(), Some("fix/header".to_string())),
+            ("janjoseph".to_string(), None),
+        ]
+    );
+}
+
+#[gpui::test]
+async fn test_project_header_branch_follows_linked_worktrees(cx: &mut TestAppContext) {
+    init_test(cx);
+    let fs = FakeFs::new(cx.executor());
+    fs.insert_tree(
+        util::path!("/repo"),
+        serde_json::json!({ ".git": {}, "src": {} }),
+    )
+    .await;
+    fs.insert_tree(
+        util::path!("/other"),
+        serde_json::json!({ ".git": {}, "src": {} }),
+    )
+    .await;
+    fs.set_branch_name(Path::new(util::path!("/repo/.git")), Some("main"));
+    fs.insert_branches(Path::new(util::path!("/repo/.git")), &["main", "feature-a"]);
+    fs.add_linked_worktree_for_repo(
+        Path::new(util::path!("/repo/.git")),
+        false,
+        git::repository::Worktree {
+            path: PathBuf::from(util::path!("/external-worktree")),
+            ref_name: Some("refs/heads/feature-a".into()),
+            sha: "aaa".into(),
+            is_main: false,
+            is_bare: false,
+        },
+    )
+    .await;
+    fs.set_branch_name(
+        Path::new(util::path!("/repo/.git/worktrees/feature-a")),
+        Some("feature-a"),
+    );
+    fs.set_branch_name(Path::new(util::path!("/other/.git")), Some("dev"));
+    cx.update(|cx| <dyn fs::Fs>::set_global(fs.clone(), cx));
+
+    let main_project =
+        project::Project::test(fs.clone(), [Path::new(util::path!("/repo"))], cx).await;
+    let worktree_project = project::Project::test(
+        fs.clone(),
+        [Path::new(util::path!("/external-worktree"))],
+        cx,
+    )
+    .await;
+    let other_project =
+        project::Project::test(fs.clone(), [Path::new(util::path!("/other"))], cx).await;
+    for project in [&main_project, &worktree_project, &other_project] {
+        project
+            .update(cx, |project, cx| project.git_scans_complete(cx))
+            .await;
+    }
+
+    let (multi_workspace, cx) =
+        cx.add_window_view(|window, cx| MultiWorkspace::test_new(main_project, window, cx));
+    let main_workspace = multi_workspace.read_with(cx, |mw, _| mw.workspace().clone());
+    let worktree_workspace = multi_workspace.update_in(cx, |mw, window, cx| {
+        mw.test_add_workspace(worktree_project, window, cx)
+    });
+    let other_workspace = multi_workspace.update_in(cx, |mw, window, cx| {
+        mw.test_add_workspace(other_project, window, cx)
+    });
+    multi_workspace.update_in(cx, |mw, window, cx| {
+        mw.activate(main_workspace.clone(), None, window, cx);
+    });
+    let sidebar = setup_sidebar(&multi_workspace, cx);
+    cx.run_until_parked();
+
+    assert_eq!(
+        project_header_branches(&sidebar, cx),
+        vec![
+            ("other".to_string(), Some("dev".to_string())),
+            ("repo".to_string(), Some("main".to_string())),
+        ]
+    );
+
+    // Switching to the linked worktree updates the group header to its branch.
+    multi_workspace.update_in(cx, |mw, window, cx| {
+        mw.activate(worktree_workspace.clone(), None, window, cx);
+    });
+    cx.run_until_parked();
+
+    assert_eq!(
+        project_header_branches(&sidebar, cx),
+        vec![
+            ("other".to_string(), Some("dev".to_string())),
+            ("repo".to_string(), Some("feature-a".to_string())),
+        ]
+    );
+
+    // Switching to another project keeps the inactive group tied to its last active worktree.
+    multi_workspace.update_in(cx, |mw, window, cx| {
+        mw.activate(other_workspace.clone(), None, window, cx);
+    });
+    cx.run_until_parked();
+
+    assert_eq!(
+        project_header_branches(&sidebar, cx),
+        vec![
+            ("other".to_string(), Some("dev".to_string())),
+            ("repo".to_string(), Some("feature-a".to_string())),
+        ]
+    );
+
+    // Switching back to the main checkout restores `main`.
+    multi_workspace.update_in(cx, |mw, window, cx| {
+        mw.activate(main_workspace.clone(), None, window, cx);
+    });
+    cx.run_until_parked();
+
+    assert_eq!(
+        project_header_branches(&sidebar, cx),
+        vec![
+            ("other".to_string(), Some("dev".to_string())),
+            ("repo".to_string(), Some("main".to_string())),
+        ]
+    );
+}
+
+#[gpui::test]
+async fn test_project_header_branch_preserved_when_filtering_and_collapsing(
+    cx: &mut TestAppContext,
+) {
+    init_test(cx);
+    let fs = FakeFs::new(cx.executor());
+    fs.insert_tree(
+        util::path!("/OneIDE"),
+        serde_json::json!({ ".git": {}, "src": {} }),
+    )
+    .await;
+    fs.insert_tree(
+        util::path!("/janjoseph"),
+        serde_json::json!({ ".git": {}, "src": {} }),
+    )
+    .await;
+    fs.set_branch_name(
+        Path::new(util::path!("/OneIDE/.git")),
+        Some("feature/search"),
+    );
+    fs.set_branch_name(Path::new(util::path!("/janjoseph/.git")), Some("main"));
+    cx.update(|cx| <dyn fs::Fs>::set_global(fs.clone(), cx));
+
+    let project_one =
+        project::Project::test(fs.clone(), [Path::new(util::path!("/OneIDE"))], cx).await;
+    let project_two =
+        project::Project::test(fs.clone(), [Path::new(util::path!("/janjoseph"))], cx).await;
+    for project in [&project_one, &project_two] {
+        project
+            .update(cx, |project, cx| project.git_scans_complete(cx))
+            .await;
+    }
+
+    let (multi_workspace, cx) =
+        cx.add_window_view(|window, cx| MultiWorkspace::test_new(project_one, window, cx));
+    let oneide_key =
+        multi_workspace.read_with(cx, |mw, cx| mw.workspace().read(cx).project_group_key(cx));
+    multi_workspace.update_in(cx, |mw, window, cx| {
+        mw.test_add_workspace(project_two, window, cx);
+    });
+    let sidebar = setup_sidebar(&multi_workspace, cx);
+    cx.run_until_parked();
+
+    // Collapsing a group retains its branch.
+    sidebar.update_in(cx, |sidebar, window, cx| {
+        sidebar.toggle_collapse(&oneide_key, window, cx);
+    });
+    cx.run_until_parked();
+
+    assert_eq!(
+        project_header_branches(&sidebar, cx),
+        vec![
+            ("janjoseph".to_string(), Some("main".to_string())),
+            ("OneIDE".to_string(), Some("feature/search".to_string())),
+        ]
+    );
+
+    // Filtering preserves project highlight positions on the project label alone.
+    sidebar.update_in(cx, |sidebar, window, cx| {
+        sidebar.filter_editor.update(cx, |editor, cx| {
+            editor.set_text("One", window, cx);
+        });
+    });
+    cx.run_until_parked();
+    simulate_frames(cx);
+
+    sidebar.read_with(cx, |sidebar, _cx| {
+        let headers: Vec<_> = sidebar
+            .contents
+            .entries
+            .iter()
+            .filter_map(|entry| match entry {
+                ListEntry::ProjectHeader {
+                    label,
+                    branch_name,
+                    highlight_positions,
+                    ..
+                } => Some((
+                    label.to_string(),
+                    branch_name.as_ref().map(ToString::to_string),
+                    highlight_positions.clone(),
+                )),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            headers,
+            vec![(
+                "OneIDE".to_string(),
+                Some("feature/search".to_string()),
+                vec![0, 1, 2],
+            )]
+        );
+    });
+}
+
+#[test]
+fn test_project_header_label_layout_hides_stray_separator_without_reserving_space() {
+    let project_width = px(60.);
+    let separator_width = px(12.);
+    let branch_width = px(48.);
+    let min_branch_width = px(16.);
+
+    // Plenty of room: reserve only the natural width and show the suffix.
+    assert_eq!(
+        project_header_label_layout(
+            px(200.),
+            project_width,
+            separator_width,
+            branch_width,
+            min_branch_width,
+        ),
+        (px(120.), true),
+    );
+    // Tight room where the branch still fits at least one character + ellipsis.
+    assert_eq!(
+        project_header_label_layout(
+            px(88.),
+            project_width,
+            separator_width,
+            branch_width,
+            min_branch_width,
+        ),
+        (px(88.), true),
+    );
+    // Only `@` would fit: hide the suffix and reserve only `project_width` (no trailing gap).
+    assert_eq!(
+        project_header_label_layout(
+            px(87.),
+            project_width,
+            separator_width,
+            branch_width,
+            min_branch_width,
+        ),
+        (px(60.), false),
+    );
+    assert_eq!(
+        project_header_label_layout(
+            px(72.),
+            project_width,
+            separator_width,
+            branch_width,
+            min_branch_width,
+        ),
+        (px(60.), false),
+    );
+    // Narrower than the project name: hide the suffix and clamp to available width.
+    assert_eq!(
+        project_header_label_layout(
+            px(40.),
+            project_width,
+            separator_width,
+            branch_width,
+            min_branch_width,
+        ),
+        (px(40.), false),
+    );
+}
+
+#[gpui::test]
+async fn test_project_header_label_flex_layout_preserves_gap_when_suffix_hidden(
+    cx: &mut TestAppContext,
+) {
+    use std::cell::Cell;
+
+    init_test(cx);
+
+    struct TestHeaderRow {
+        container_width: Pixels,
+        trailing_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    }
+
+    impl Render for TestHeaderRow {
+        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+            let trailing_bounds = self.trailing_bounds.clone();
+            let trailing = gpui::canvas(
+                move |bounds, _window, _cx| {
+                    trailing_bounds.set(Some(bounds));
+                },
+                |_, _, _, _| {},
+            )
+            .w(px(16.))
+            .h(px(16.))
+            .flex_shrink_0()
+            .into_any_element();
+
+            h_flex()
+                .w(self.container_width)
+                .justify_between()
+                .child(ProjectHeaderLabel {
+                    label: "janjoseph".into(),
+                    branch_name: "feature/very-long-branch-name".into(),
+                    highlight_positions: Vec::new(),
+                    is_active: true,
+                    trailing: Some(trailing),
+                })
+                .child(div().w(px(48.)).h(px(16.)).flex_shrink_0())
+        }
+    }
+
+    let trailing_bounds = Rc::new(Cell::new(None));
+    let (view, cx) = cx.add_window_view(|_window, _cx| TestHeaderRow {
+        container_width: px(300.),
+        trailing_bounds: trailing_bounds.clone(),
+    });
+
+    let measured = Rc::new(Cell::new(None));
+    let measured_for_canvas = measured.clone();
+    cx.draw(
+        point(px(0.), px(0.)),
+        gpui::size(px(400.), px(40.)),
+        move |_window, _cx| {
+            gpui::canvas(
+                move |_bounds, window, cx| {
+                    let max_content = gpui::size(
+                        gpui::AvailableSpace::MaxContent,
+                        gpui::AvailableSpace::MaxContent,
+                    );
+                    let project_width = Label::new("janjoseph")
+                        .single_line()
+                        .into_any_element()
+                        .layout_as_root(max_content, window, cx)
+                        .width;
+                    let separator_width = Label::new("@")
+                        .color(Color::Placeholder)
+                        .single_line()
+                        .into_any_element()
+                        .layout_as_root(max_content, window, cx)
+                        .width;
+                    let min_branch_width = Label::new("f…")
+                        .color(Color::Accent)
+                        .single_line()
+                        .into_any_element()
+                        .layout_as_root(max_content, window, cx)
+                        .width;
+                    let gap = window.rem_size() * 0.25;
+                    measured_for_canvas.set(Some((
+                        project_width,
+                        separator_width,
+                        min_branch_width,
+                        gap,
+                    )));
+                },
+                |_, _, _, _| {},
+            )
+        },
+    );
+    let (project_width, separator_width, min_branch_width, gap) =
+        measured.get().expect("label metrics should be measured");
+
+    let controls_width = px(48.);
+    let trailing_width = px(16.);
+    let suffix_threshold = project_width + separator_width + min_branch_width;
+
+    // 1px below the suffix threshold: the suffix hides and the trailing icon sits `gap` after
+    // `project_width` (not after the full `suffix_threshold - 1px`).
+    let narrow_available_label_width = suffix_threshold - px(1.);
+    view.update(cx, |row, cx| {
+        row.container_width = narrow_available_label_width + gap + trailing_width + controls_width;
+        cx.notify();
+    });
+    cx.run_until_parked();
+    simulate_frames(cx);
+
+    let narrow_x = trailing_bounds
+        .get()
+        .expect("trailing icon should be prepainted")
+        .origin
+        .x;
+    assert_eq!(
+        narrow_x,
+        project_width + gap,
+        "hidden suffix must not leave extra gap before trailing icons"
+    );
+
+    // At the exact suffix threshold: the suffix is shown and the trailing icon sits `gap` after it.
+    view.update(cx, |row, cx| {
+        row.container_width = suffix_threshold + gap + trailing_width + controls_width;
+        cx.notify();
+    });
+    cx.run_until_parked();
+    simulate_frames(cx);
+
+    let fit_x = trailing_bounds
+        .get()
+        .expect("trailing icon should be prepainted")
+        .origin
+        .x;
+    assert_eq!(
+        fit_x,
+        suffix_threshold + gap,
+        "visible suffix should place trailing icon right after the truncated branch"
+    );
 }

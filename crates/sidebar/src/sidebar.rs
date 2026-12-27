@@ -390,6 +390,8 @@ enum ListEntry {
     ProjectHeader {
         key: ProjectGroupKey,
         label: SharedString,
+        // ONEIDE: Show the Git branch beside each sidebar project header.
+        branch_name: Option<SharedString>,
         highlight_positions: Vec<usize>,
         has_running_threads: bool,
         waiting_thread_count: usize,
@@ -1223,7 +1225,9 @@ impl Sidebar {
                         project::git_store::RepositoryEvent::GitWorktreeListChanged
                             | project::git_store::RepositoryEvent::HeadChanged,
                         _,
-                    )
+                    ) | project::git_store::GitStoreEvent::ActiveRepositoryChanged(_)
+                        | project::git_store::GitStoreEvent::RepositoryAdded
+                        | project::git_store::GitStoreEvent::RepositoryRemoved(_)
                 ) {
                     this.schedule_update_entries(false, cx);
                 }
@@ -1800,6 +1804,25 @@ impl Sidebar {
                 .as_ref()
                 .is_some_and(|active| group_workspaces.contains(active));
 
+            // ONEIDE: Resolve the branch from the workspace the user would activate for this group.
+            let header_workspace = active_workspace
+                .as_ref()
+                .filter(|active| group_workspaces.contains(active))
+                .cloned()
+                .or_else(|| mw.last_active_workspace_for_group(group_key, cx))
+                .or_else(|| self.workspace_for_group(group_key, cx));
+            let branch_name = header_workspace.and_then(|workspace| {
+                let repo = workspace
+                    .read(cx)
+                    .project()
+                    .read(cx)
+                    .active_repository(cx)?;
+                let snapshot = repo.read(cx).snapshot();
+                let branch = snapshot.branch.as_ref()?;
+                let name = branch.name();
+                (!name.is_empty()).then(|| SharedString::from(Arc::<str>::from(name)))
+            });
+
             // Collect live thread infos from all workspaces in this group.
             let live_infos = group_workspaces
                 .iter()
@@ -2138,6 +2161,7 @@ impl Sidebar {
                 entries.push(ListEntry::ProjectHeader {
                     key: group_key.clone(),
                     label,
+                    branch_name,
                     highlight_positions: workspace_highlight_positions,
                     has_running_threads,
                     waiting_thread_count,
@@ -2184,6 +2208,7 @@ impl Sidebar {
                 entries.push(ListEntry::ProjectHeader {
                     key: group_key.clone(),
                     label,
+                    branch_name,
                     highlight_positions: Vec::new(),
                     has_running_threads,
                     waiting_thread_count,
@@ -2442,6 +2467,7 @@ impl Sidebar {
             ListEntry::ProjectHeader {
                 key,
                 label,
+                branch_name,
                 highlight_positions,
                 has_running_threads,
                 waiting_thread_count,
@@ -2459,6 +2485,7 @@ impl Sidebar {
                     false,
                     key,
                     label,
+                    branch_name.as_ref(),
                     highlight_positions,
                     *has_running_threads,
                     *waiting_thread_count,
@@ -2518,6 +2545,7 @@ impl Sidebar {
         is_sticky: bool,
         key: &ProjectGroupKey,
         label: &SharedString,
+        branch_name: Option<&SharedString>,
         highlight_positions: &[usize],
         has_running_threads: bool,
         waiting_thread_count: usize,
@@ -2558,15 +2586,99 @@ impl Sidebar {
             == WindowBackgroundAppearance::Opaque
             && sidebar_base_bg.a >= 1.0;
 
-        let label = if highlight_positions.is_empty() {
-            Label::new(label.clone())
-                .when(!is_active, |this| this.color(Color::Muted))
-                .when(!opaque_window, |this| this.truncate())
-                .into_any_element()
+        // ONEIDE: Collect trailing icons so `ProjectHeaderLabel` can keep exact `gap_1` spacing
+        // when the `@branch` suffix is hidden on narrow sidebars.
+        let mut trailing_icons: Vec<AnyElement> = Vec::new();
+        if let Some(icon) = self.render_remote_project_icon(ix, host) {
+            trailing_icons.push(icon);
+        }
+        if is_collapsed {
+            if has_running_threads {
+                trailing_icons.push(
+                    Icon::new(IconName::LoadCircle)
+                        .size(IconSize::XSmall)
+                        .color(Color::Muted)
+                        .with_rotate_animation(2)
+                        .into_any_element(),
+                );
+            }
+            if waiting_thread_count > 0 {
+                let tooltip_text = if waiting_thread_count == 1 {
+                    "1 thread is waiting for confirmation".to_string()
+                } else {
+                    format!("{waiting_thread_count} threads are waiting for confirmation",)
+                };
+                trailing_icons.push(
+                    div()
+                        .id(format!("{id_prefix}waiting-indicator-{ix}"))
+                        .child(
+                            Icon::new(IconName::Warning)
+                                .size(IconSize::XSmall)
+                                .color(Color::Warning),
+                        )
+                        .tooltip(Tooltip::text(tooltip_text))
+                        .into_any_element(),
+                );
+            }
+            if has_notifications && !has_running_threads && waiting_thread_count == 0 {
+                trailing_icons.push(
+                    Icon::new(IconName::Circle)
+                        .size(IconSize::Small)
+                        .color(Color::Accent)
+                        .into_any_element(),
+                );
+            }
+        }
+        if !has_filter {
+            trailing_icons.push(
+                div()
+                    .when(!is_focused, |this| this.visible_on_hover(&group_name))
+                    .child(
+                        Icon::new(disclosure_icon)
+                            .size(IconSize::Small)
+                            .color(Color::Muted),
+                    )
+                    .into_any_element(),
+            );
+        }
+
+        let header_content = if let Some(branch_name) = branch_name {
+            let trailing = (!trailing_icons.is_empty()).then(|| {
+                h_flex()
+                    .gap_1()
+                    .flex_shrink_0()
+                    .children(trailing_icons)
+                    .into_any_element()
+            });
+            ProjectHeaderLabel {
+                label: label.clone(),
+                branch_name: branch_name.clone(),
+                highlight_positions: highlight_positions.to_vec(),
+                is_active,
+                trailing,
+            }
+            .into_any_element()
         } else {
-            HighlightedLabel::new(label.clone(), highlight_positions.to_vec())
-                .when(!is_active, |this| this.color(Color::Muted))
-                .when(!opaque_window, |this| this.truncate())
+            let label = if highlight_positions.is_empty() {
+                Label::new(label.clone())
+                    .single_line()
+                    .when(!is_active, |this| this.color(Color::Muted))
+                    .when(!opaque_window, |this| this.truncate())
+                    .into_any_element()
+            } else {
+                HighlightedLabel::new(label.clone(), highlight_positions.to_vec())
+                    .single_line()
+                    .when(!is_active, |this| this.color(Color::Muted))
+                    .when(!opaque_window, |this| this.truncate())
+                    .into_any_element()
+            };
+            h_flex()
+                .relative()
+                .min_w_0()
+                .w_full()
+                .gap_1()
+                .child(label)
+                .children(trailing_icons)
                 .into_any_element()
         };
 
@@ -2609,67 +2721,7 @@ impl Sidebar {
                 this.hover(|s| s.bg(color.ghost_element_hover))
                     .group_active(&group_name, |s| s.bg(color.ghost_element_active))
             })
-            .child(
-                h_flex()
-                    .relative()
-                    .min_w_0()
-                    .w_full()
-                    .gap_1()
-                    .child(label)
-                    .when_some(self.render_remote_project_icon(ix, host), |this, icon| {
-                        this.child(icon)
-                    })
-                    .when(is_collapsed, |this| {
-                        this.when(has_running_threads, |this| {
-                            this.child(
-                                Icon::new(IconName::LoadCircle)
-                                    .size(IconSize::XSmall)
-                                    .color(Color::Muted)
-                                    .with_rotate_animation(2),
-                            )
-                        })
-                        .when(waiting_thread_count > 0, |this| {
-                            let tooltip_text = if waiting_thread_count == 1 {
-                                "1 thread is waiting for confirmation".to_string()
-                            } else {
-                                format!(
-                                    "{waiting_thread_count} threads are waiting for confirmation",
-                                )
-                            };
-                            this.child(
-                                div()
-                                    .id(format!("{id_prefix}waiting-indicator-{ix}"))
-                                    .child(
-                                        Icon::new(IconName::Warning)
-                                            .size(IconSize::XSmall)
-                                            .color(Color::Warning),
-                                    )
-                                    .tooltip(Tooltip::text(tooltip_text)),
-                            )
-                        })
-                        .when(
-                            has_notifications && !has_running_threads && waiting_thread_count == 0,
-                            |this| {
-                                this.child(
-                                    Icon::new(IconName::Circle)
-                                        .size(IconSize::Small)
-                                        .color(Color::Accent),
-                                )
-                            },
-                        )
-                    })
-                    .when(!has_filter, |this| {
-                        this.child(
-                            div()
-                                .when(!is_focused, |this| this.visible_on_hover(&group_name))
-                                .child(
-                                    Icon::new(disclosure_icon)
-                                        .size(IconSize::Small)
-                                        .color(Color::Muted),
-                                ),
-                        )
-                    }),
-            )
+            .child(header_content)
             .children(opaque_window.then(|| gradient_overlay()))
             .child(
                 h_flex()
@@ -3502,6 +3554,7 @@ impl Sidebar {
         let ListEntry::ProjectHeader {
             key,
             label,
+            branch_name,
             highlight_positions,
             has_running_threads,
             waiting_thread_count,
@@ -3521,6 +3574,7 @@ impl Sidebar {
             true,
             key,
             &label,
+            branch_name.as_ref(),
             &highlight_positions,
             *has_running_threads,
             *waiting_thread_count,
@@ -8759,3 +8813,227 @@ fn dump_single_workspace(workspace: &Workspace, output: &mut String, cx: &gpui::
 
     writeln!(output).ok();
 }
+
+// ONEIDE: begin - Render `project@branch` on one line, truncating the branch first
+// and hiding the whole suffix if only `@` would fit.
+fn project_header_label_layout(
+    available_width: Pixels,
+    project_width: Pixels,
+    separator_width: Pixels,
+    branch_width: Pixels,
+    min_branch_width: Pixels,
+) -> (Pixels, bool) {
+    if available_width >= project_width + separator_width + min_branch_width {
+        (
+            (project_width + separator_width + branch_width).min(available_width),
+            true,
+        )
+    } else {
+        (project_width.min(available_width), false)
+    }
+}
+
+struct ProjectHeaderLabel {
+    label: SharedString,
+    branch_name: SharedString,
+    highlight_positions: Vec<usize>,
+    is_active: bool,
+    trailing: Option<AnyElement>,
+}
+
+struct ProjectHeaderLabelMetrics {
+    project_width: Pixels,
+    separator_width: Pixels,
+    branch_width: Pixels,
+    min_branch_width: Pixels,
+}
+
+impl ProjectHeaderLabel {
+    fn project_label(&self, truncate: bool) -> AnyElement {
+        if self.highlight_positions.is_empty() {
+            Label::new(self.label.clone())
+                .single_line()
+                .when(!self.is_active, |this| this.color(Color::Muted))
+                .when(truncate, |this| this.truncate())
+                .when(!truncate, |this| this.flex_shrink_0())
+                .into_any_element()
+        } else {
+            HighlightedLabel::new(self.label.clone(), self.highlight_positions.clone())
+                .single_line()
+                .when(!self.is_active, |this| this.color(Color::Muted))
+                .when(truncate, |this| this.truncate())
+                .when(!truncate, |this| this.flex_shrink_0())
+                .into_any_element()
+        }
+    }
+
+    fn branch_label(branch: SharedString, truncate: bool) -> AnyElement {
+        Label::new(branch)
+            .color(Color::Accent)
+            .single_line()
+            .when(truncate, |this| this.truncate())
+            .into_any_element()
+    }
+}
+
+impl gpui::Element for ProjectHeaderLabel {
+    type RequestLayoutState = ProjectHeaderLabelMetrics;
+    type PrepaintState = (AnyElement, Option<AnyElement>);
+
+    fn id(&self) -> Option<gpui::ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _id: Option<&gpui::GlobalElementId>,
+        _inspector_id: Option<&gpui::InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (gpui::LayoutId, Self::RequestLayoutState) {
+        let max_content = gpui::size(
+            gpui::AvailableSpace::MaxContent,
+            gpui::AvailableSpace::MaxContent,
+        );
+        let project_size = self
+            .project_label(false)
+            .layout_as_root(max_content, window, cx);
+        let separator_size = Label::new("@")
+            .color(Color::Placeholder)
+            .single_line()
+            .into_any_element()
+            .layout_as_root(max_content, window, cx);
+        let branch_size = Self::branch_label(self.branch_name.clone(), false).layout_as_root(
+            max_content,
+            window,
+            cx,
+        );
+        let min_branch_width = self
+            .branch_name
+            .chars()
+            .next()
+            .map(|first_char| {
+                Self::branch_label(format!("{first_char}…").into(), false)
+                    .layout_as_root(max_content, window, cx)
+                    .width
+                    .min(branch_size.width)
+            })
+            .unwrap_or(px(0.));
+
+        let metrics = ProjectHeaderLabelMetrics {
+            project_width: project_size.width,
+            separator_width: separator_size.width,
+            branch_width: branch_size.width,
+            min_branch_width,
+        };
+        let natural_height = project_size
+            .height
+            .max(separator_size.height)
+            .max(branch_size.height);
+
+        let mut style = gpui::Style::default();
+        style.size.width = gpui::relative(1.).into();
+        style.min_size.width = px(0.).into();
+        style.flex_shrink = 1.0;
+        style.size.height = natural_height.into();
+
+        let layout_id = window.request_layout(style, [], cx);
+        (layout_id, metrics)
+    }
+
+    fn prepaint(
+        &mut self,
+        _id: Option<&gpui::GlobalElementId>,
+        _inspector_id: Option<&gpui::InspectorElementId>,
+        bounds: gpui::Bounds<Pixels>,
+        metrics: &mut Self::RequestLayoutState,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Self::PrepaintState {
+        let gap = window.rem_size() * 0.25;
+        let max_content = gpui::size(
+            gpui::AvailableSpace::MaxContent,
+            gpui::AvailableSpace::MaxContent,
+        );
+
+        let mut trailing = self.trailing.take().map(|mut el| {
+            let size = el.layout_as_root(max_content, window, cx);
+            (el, size)
+        });
+
+        let available_label_width = match &trailing {
+            Some((_, trailing_size)) => (bounds.size.width - trailing_size.width - gap).max(px(0.)),
+            None => bounds.size.width.max(px(0.)),
+        };
+
+        let (label_width, show_suffix) = project_header_label_layout(
+            available_label_width,
+            metrics.project_width,
+            metrics.separator_width,
+            metrics.branch_width,
+            metrics.min_branch_width,
+        );
+
+        let mut label_el = if show_suffix {
+            h_flex()
+                .w_full()
+                .min_w_0()
+                .child(self.project_label(false))
+                .child(
+                    Label::new("@")
+                        .color(Color::Placeholder)
+                        .single_line()
+                        .flex_shrink_0(),
+                )
+                .child(Self::branch_label(self.branch_name.clone(), true))
+                .into_any_element()
+        } else {
+            self.project_label(true)
+        };
+
+        let label_size = label_el.layout_as_root(
+            gpui::size(
+                gpui::AvailableSpace::Definite(label_width),
+                gpui::AvailableSpace::Definite(bounds.size.height),
+            ),
+            window,
+            cx,
+        );
+        let label_y = ((bounds.size.height - label_size.height) / 2.).max(px(0.));
+        label_el.prepaint_at(bounds.origin + gpui::point(px(0.), label_y), window, cx);
+
+        let trailing_el = trailing.take().map(|(mut el, trailing_size)| {
+            let x = if label_width > px(0.) {
+                label_width + gap
+            } else {
+                px(0.)
+            };
+            let y = ((bounds.size.height - trailing_size.height) / 2.).max(px(0.));
+            el.prepaint_at(bounds.origin + gpui::point(x, y), window, cx);
+            el
+        });
+
+        (label_el, trailing_el)
+    }
+
+    fn paint(
+        &mut self,
+        _id: Option<&gpui::GlobalElementId>,
+        _inspector_id: Option<&gpui::InspectorElementId>,
+        _bounds: gpui::Bounds<Pixels>,
+        _metrics: &mut Self::RequestLayoutState,
+        (label_el, trailing_el): &mut Self::PrepaintState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        label_el.paint(window, cx);
+        if let Some(trailing_el) = trailing_el {
+            trailing_el.paint(window, cx);
+        }
+    }
+}
+// ONEIDE: end
